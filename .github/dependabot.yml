@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Keeps the SHA-pinned actions current; Dependabot reads the `# vX.Y.Z` comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait 7 days after a release before proposing it (supply-chain mitigation).
+    cooldown:
+      default-days: 7
+    # Custom labels replace Dependabot's defaults, so keep those and add
+    # gha-upgrade, which marks GitHub Actions upgrade PRs.
+    labels:
+      - "dependencies"
+      - "github_actions"
+      - "gha-upgrade"
