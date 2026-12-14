@@ -45,7 +45,7 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/check/bin/python" "dist/datahub_context-${{ steps.version.outputs.version }}-py3-none-any.whl"
           "$RUNNER_TEMP/check/bin/ctx" --version
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
