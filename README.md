@@ -15,7 +15,7 @@ where agents and people find them.
 
 **What you need:** ctx works offline in any git repo. Publishing needs a DataHub, open source or DataHub Cloud.
 Running evals needs an eval harness, a plugin that puts each question to your agent: DataHub Cloud provides one, or
-[write your own](https://github.com/datahub-project/datahub-context/blob/main/docs/plugins.md). [Details below](#what-needs-datahub).
+[write your own](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md). [Details below](#what-needs-datahub).
 
 ```console
 $ ctx new guide churn-by-segment --domain revenue --covers table:db.s.accounts
@@ -145,7 +145,7 @@ finds DataHub documents that duplicate your pages.
 |---|---|
 | `init`, `new`, `check`, `test --static`, `status`, `explain`, `standards`, `upgrade` | Nothing: they run offline |
 | `deploy`, `doctor`, `reconcile`, `import datahub`, `init --from-datahub`, the drift check | Any DataHub. Publishing a page's OKF frontmatter needs DataHub 1.10 or later; on an earlier version, set `okf: false` and pages publish without it. |
-| The evals in `ctx test` | An eval harness, installed next to ctx. DataHub Cloud provides one, which asks your DataHub's analytics agent; [docs/plugins.md](https://github.com/datahub-project/datahub-context/blob/main/docs/plugins.md) shows how to write one. |
+| The evals in `ctx test` | An eval harness, installed next to ctx. DataHub Cloud provides one, which asks your DataHub's analytics agent; [docs/plugins.md](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md) shows how to write one. |
 | Evals that `ctx deploy` publishes for DataHub to run on a schedule; `ctx import evals` from DataHub | DataHub Cloud |
 
 ## Open standards
@@ -198,8 +198,8 @@ Exit codes: `0` ok; `1` findings, a regression or a conflict; `2` usage; `3` env
 that cannot run); `4` inconclusive: a blocking eval gave no result or mixed results, or the evals could not run.
 Never read `4` as a pass.
 
-[SPEC.md](https://github.com/datahub-project/datahub-context/blob/main/SPEC.md) describes how ctx behaves, for tools built on it: what it reads in a repo, the JSON output, the
-exit codes, the rules and the evals. [docs/plugins.md](https://github.com/datahub-project/datahub-context/blob/main/docs/plugins.md) shows how to write an eval harness, judge, check or reporter.
+[SPEC.md](https://github.com/datahub-project/ctx/blob/main/SPEC.md) describes how ctx behaves, for tools built on it: what it reads in a repo, the JSON output, the
+exit codes, the rules and the evals. [docs/plugins.md](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md) shows how to write an eval harness, judge, check or reporter.
 
 ## Telemetry
 
@@ -210,6 +210,6 @@ machine id. Turn it off with `CTX_TELEMETRY_ENABLED=false`, `DATAHUB_TELEMETRY_E
 
 ## Development
 
-See [CONTRIBUTING.md](https://github.com/datahub-project/datahub-context/blob/main/CONTRIBUTING.md): the tests need every extra (`uv run --all-extras pytest`).
+See [CONTRIBUTING.md](https://github.com/datahub-project/ctx/blob/main/CONTRIBUTING.md): the tests need every extra (`uv run --all-extras pytest`).
 
-Apache 2.0. See [LICENSE](https://github.com/datahub-project/datahub-context/blob/main/LICENSE) and [NOTICE](https://github.com/datahub-project/datahub-context/blob/main/NOTICE).
+Apache 2.0. See [LICENSE](https://github.com/datahub-project/ctx/blob/main/LICENSE) and [NOTICE](https://github.com/datahub-project/ctx/blob/main/NOTICE).

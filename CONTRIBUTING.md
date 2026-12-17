@@ -4,7 +4,7 @@ Thanks for helping. Bug reports, fixes, docs and new plugins are all welcome.
 
 ## Questions and bugs
 
-- **Bugs and feature requests:** open a [GitHub issue](https://github.com/datahub-project/datahub-context/issues).
+- **Bugs and feature requests:** open a [GitHub issue](https://github.com/datahub-project/ctx/issues).
   Include `ctx --version`, the command you ran, and its output (`--json` output helps). Leave out tokens and
   anything private from your repo.
 - **Questions and discussion:** the [DataHub Slack](https://datahub.com/slack).
@@ -15,7 +15,7 @@ Thanks for helping. Bug reports, fixes, docs and new plugins are all welcome.
 Python 3.11 or later, and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/datahub-project/datahub-context && cd datahub-context
+git clone https://github.com/datahub-project/ctx && cd ctx
 uv run --all-extras pytest              # the tests, with every extra installed
 uv run --all-extras ruff check src tests && uv run --all-extras ruff format --check src tests
 uv run --all-extras --with mypy mypy src
