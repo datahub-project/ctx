@@ -80,7 +80,7 @@ exit 1
       "fix": null,
       "level": "error",
       "line": null,
-      "message": "not read as a contract: ctx reads contracts/ and each domain's contracts/ folder. domains/sales/teamx is not a domain in ctx.yaml. Move the file to domains/sales/contracts/, or declare domains/sales/teamx as a domain",
+      "message": "not read as a contract: ctx reads contracts/ and each domain's contracts/ folder. domains/sales/teamx is not a domain in ctx.yaml. Move the file to domains/sales/contracts/, or declare domains/sales/teamx as a domain; if it is not a contract, add it to `exclude` in ctx.yaml",
       "path": "domains/sales/teamx/contracts/leads.yaml",
       "rule": "ODC005"
     },
@@ -135,7 +135,7 @@ exit 1
   "not_moved": [],
   "ok": false,
   "rules": {
-    "active": 66,
+    "active": 67,
     "presets": [
       "all"
     ],

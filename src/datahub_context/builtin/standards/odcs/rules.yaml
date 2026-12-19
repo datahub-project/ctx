@@ -15,11 +15,17 @@
   why: A contract's id names its datasets in DataHub; two contracts with one id would write over each other.
 - id: ODC005
   title: Data contract in a folder ctx does not read
-  why: ctx reads contracts from contracts/ and from each declared domain's contracts/ folder. A YAML file in any other
-    contracts/ folder (a team folder inside a domain that ctx.yaml does not declare) would be neither checked nor
-    published, so it is reported instead. Move it, or declare its folder as a domain.
+  why: ctx reads contracts from contracts/ and from each domain's contracts/ folder (a domain ctx.yaml declares, or
+    any domains/<d>/). A YAML file in any other contracts/ folder (a team folder inside a domain that ctx.yaml does not
+    declare) would be neither checked nor published, so it is reported instead. Move it, declare its folder as a
+    domain, or, if it is not a contract, add it to exclude in ctx.yaml.
 - id: ODC006
   title: Data contract server whose environment contract_envs does not map
-  why: With contract_envs set on the datahub target, ctx deploy links each contract server's table under the DataHub
-    env its environment maps to (dev to DEV). A server whose environment the mapping leaves out would be linked
-    under PROD, where the table may not be. Add the environment to contract_envs.
+  why: With contract_envs set on the datahub target, ctx deploy links a contract's table under the DataHub env its
+    server's environment maps to (dev to DEV). DataHub links one server's table, the first whose type it maps, so
+    that server's environment is the one checked. Left out of the mapping, its table would be linked under PROD,
+    where it may not be. Add the environment to contract_envs.
+- id: ODC007
+  title: Data contract server DataHub links with no environment
+  why: With contract_envs set, the server DataHub links (the first whose type it maps) has no environment, so its
+    table is linked under PROD with nothing said. Set its environment, or ignore ODC007 if PROD is right.

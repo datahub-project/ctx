@@ -225,7 +225,7 @@ exit 1
   "not_moved": [],
   "ok": false,
   "rules": {
-    "active": 49,
+    "active": 50,
     "presets": [
       "recommended-2026.11"
     ],

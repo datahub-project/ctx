@@ -15,7 +15,7 @@ error ODC004 Two data contracts with one id (1)
   domains/sales/contracts/copy-of-accounts.yaml  contract id sales-accounts is also domains/sales/contracts/accounts.yaml's; each contract needs its own
   why: ctx explain ODC004
 error ODC005 Data contract in a folder ctx does not read (1)
-  domains/sales/teamx/contracts/leads.yaml  not read as a contract: ctx reads contracts/ and each domain's contracts/ folder. domains/sales/teamx is not a domain in ctx.yaml. Move the file to domains/sales/contracts/, or declare domains/sales/teamx as a domain
+  domains/sales/teamx/contracts/leads.yaml  not read as a contract: ctx reads contracts/ and each domain's contracts/ folder. domains/sales/teamx is not a domain in ctx.yaml. Move the file to domains/sales/contracts/, or declare domains/sales/teamx as a domain; if it is not a contract, add it to `exclude` in ctx.yaml
   why: ctx explain ODC005
 warning NEW001 Not written yet (2)
   runbooks/events-late.md  the page has headings but no content yet

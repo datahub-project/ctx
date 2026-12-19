@@ -11,6 +11,7 @@ import re
 from functools import cache
 from importlib import resources
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -56,6 +57,81 @@ def load(text: str) -> Any:
 def api_version(doc: dict[str, Any]) -> str:
     """The contract's ODCS version, without the `v` it is written with."""
     return str(doc.get("apiVersion") or "").lstrip("v")
+
+
+# The `servers[].type` values DataHub's source maps to a platform (its `SERVER_TYPE_TO_PLATFORM`; a test keeps
+# the two equal). A server of any other type (kafka, s3, api) is never linked to a table.
+SERVER_TYPES = frozenset(
+    {
+        "bigquery",
+        "databricks",
+        "glue",
+        "iceberg",
+        "mysql",
+        "oracle",
+        "postgres",
+        "postgresql",
+        "redshift",
+        "snowflake",
+        "sqlserver",
+        "trino",
+    }
+)
+
+
+# How DataHub's source reads an Iceberg server's REST catalog: an AWS Glue endpoint, and a `warehouse` that is an
+# account id, the account's default catalog (its `_GLUE_ENDPOINT_HOST` and `_AWS_ACCOUNT_ID`).
+_GLUE_ENDPOINT_HOST = re.compile(r"^glue(-fips)?\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$")
+_AWS_ACCOUNT_ID = re.compile(r"^\d{12}$")
+
+
+def _server_text(server: dict[str, Any], key: str) -> str:
+    """A server field as the source reads it: YAML reads an unquoted account id as a number, which it takes as text."""
+    value = server.get(key)
+    return (
+        str(value)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        else ""
+    )
+
+
+def _url_host(url: str) -> str:
+    try:
+        return urlparse(url if "://" in url else f"//{url}").hostname or ""
+    except ValueError:
+        return ""  # a malformed URL is an unknown host, as in the source
+
+
+def _refused(server: dict[str, Any], kind: str) -> bool:
+    """Whether DataHub's source refuses the server, which stops its search: it cannot know the platform. That is a
+    `${VAR}` in the type, or an Iceberg server whose catalog URL has one, or whose Glue catalog's `warehouse` has one
+    or names a catalog other than the account's default."""
+    if "${" in kind:
+        return True
+    if kind != "iceberg":
+        return False
+    catalog_url = _server_text(server, "catalogUrl")
+    if "${" in catalog_url:
+        return True
+    if not _GLUE_ENDPOINT_HOST.match(_url_host(catalog_url)):
+        return False
+    warehouse = _server_text(server, "warehouse").strip()
+    return "${" in warehouse or bool(warehouse and not _AWS_ACCOUNT_ID.match(warehouse))
+
+
+def linked_server(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The server whose table DataHub's source links the contract to: the first whose `type` it maps, or None.
+    A server the source refuses (`_refused`) stops the search, as it does in the source, and nothing is linked."""
+    listed = doc.get("servers")
+    for server in listed if isinstance(listed, list) else []:
+        if not isinstance(server, dict):
+            continue
+        kind = _server_text(server, "type").strip().lower()
+        if _refused(server, kind):
+            return None
+        if kind in SERVER_TYPES:
+            return server
+    return None
 
 
 @cache

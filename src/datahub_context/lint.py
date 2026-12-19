@@ -686,13 +686,6 @@ def relocation(
     return dest, None
 
 
-def _datahub_target(config: dict | None) -> dict | None:
-    for t in ((config or {}).get("publish") or {}).get("targets") or []:
-        if isinstance(t, dict) and isinstance(t.get("datahub"), dict):
-            return t["datahub"]
-    return None
-
-
 def _datahub_target_shape(config: dict | None) -> list[str]:
     """The datahub target, when its settings are something other than a mapping (a list, a string)."""
     targets = ((config or {}).get("publish") or {}).get("targets") or []
@@ -768,11 +761,11 @@ def lint(
     )
     out.extend(
         Finding("ctx.yaml", "error", problem, rule="DPL002")
-        for problem in write_back.problems(_datahub_target(config))
-        + deploy_evals.problems(_datahub_target(config))
-        + deploy_mode.problems(_datahub_target(config))
-        + drift_diff.problems(_datahub_target(config))
-        + contract_envs.problems(_datahub_target(config))
+        for problem in write_back.problems(contract_envs.datahub_target(config))
+        + deploy_evals.problems(contract_envs.datahub_target(config))
+        + deploy_mode.problems(contract_envs.datahub_target(config))
+        + drift_diff.problems(contract_envs.datahub_target(config))
+        + contract_envs.problems(contract_envs.datahub_target(config))
         + _datahub_target_shape(config)
     )
     for p in pages:

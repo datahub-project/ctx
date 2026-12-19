@@ -417,8 +417,8 @@ warning.
   `<id>.<schema name>`.
 - A YAML file in any other `contracts/` folder, such as a team folder inside a domain that `ctx.yaml` does not
   declare (`domains/ads/teamx/contracts/`), is not read as a contract, so it is reported (ODC005) rather than left
-  unchecked and unpublished. Move it to a read folder, or declare its folder as a domain. A file ctx reads as
-  something else there (an eval) is not reported.
+  unchecked and unpublished. Move it to a read folder, declare its folder as a domain, or, if it is not a
+  contract, list it in `exclude`. A file ctx reads as something else there (an eval) is not reported.
 
 ODCS has its own trust and lifecycle fields (`status`); ctx reads the contract as written and adds no frontmatter
 to it.
@@ -427,8 +427,11 @@ to it.
 builds what DataHub stores for it: per `schema[]` entry, a logical dataset on the `odcs` platform named
 `<id>.<schema name>` with its schema and owners, assertions from `quality`, and a data contract. When the contract's
 `servers[]` name the physical table, the source links that table to the logical dataset (`logicalParent`). A
-contract with an error is not published and is listed as unresolved, with its rule. A contract removed from the
-repo is removed from DataHub on the next deploy, as a page is.
+contract with an error is not published and is listed as unresolved, with its rule. ODC001 to ODC004 always hold a
+contract back, since DataHub's source would skip it or two contracts would write one dataset. Any other rule holds it
+back only while `rules:` runs it as an error, so a team that ignores ODC006, or makes it a warning, publishes the
+contract with its table under `PROD`. A contract removed from the repo is removed from DataHub on the next deploy,
+as a page is.
 
 **Environments.** DataHub's source links a contract's table under env `PROD`. A team whose tables are ingested
 under other envs (one DataHub, `DEV` and `PROD` in the dataset URN) maps each `servers[].environment` its contracts
@@ -444,10 +447,16 @@ publish:
 The environment is matched without regard to case, so two keys that differ only in case are DPL002. The env is one
 DataHub has: DPL002 where acryl-datahub is installed (the `deploy` extra); without it, ctx deploy, which needs it,
 refuses the contract. ctx deploy passes, for each contract, each of its servers with a mapped environment to the source as a `server_overrides` entry, so a server
-named the same in two contracts can be `dev` in one and `prod` in the other. With the setting, a server whose
-environment it leaves out is an error (ODC006), since its table would be linked under `PROD`. Without it, ctx reads
-no env from `environment`, which ODCS leaves free text. DataHub's source links the table of a contract's first
-server it can map to a platform, so a contract that lists a dev and a prod server is linked to the first only.
+named the same in two contracts can be `dev` in one and `prod` in the other. DataHub's source links the table of
+one server only, the first whose `type` it maps to a platform, so a contract that lists a dev and a prod server is
+linked to the first only, and ctx checks that server alone. A server whose platform the source cannot know stops
+the search, and nothing is linked or checked: a `${VAR}` in its `type`, or an `iceberg` server with a `${VAR}` in its
+`catalogUrl`, or on an AWS Glue catalog, one in its `warehouse` or a `warehouse` other than the account's default
+catalog (a 12-digit account id). With the
+setting, its environment left out of the mapping is an error (ODC006), and a missing environment a warning (ODC007),
+since either links its table under `PROD`. Without it, ctx reads no env from `environment`, which ODCS leaves free
+text. ctx keeps its own list of the server types DataHub maps, so `ctx check` runs without acryl-datahub; a test
+keeps it equal to DataHub's.
 
 
 ## 5. Evals
@@ -1337,7 +1346,8 @@ The table gives each rule's level when it runs.
 | OSS005 | Two datasets with one name in a semantic model (not in `recommended-2026.11`) | warning |
 | OSS006 | A model's metric names a field its dataset does not declare (§4.5; not in `recommended-2026.11`) | warning |
 | OSS007 | A semantic model in a newer Ossie than this ctx knows: not checked (not in `recommended-2026.11`) | warning |
-| ODC001–ODC006 | A data contract in a repo whose `profile` names `odcs` (§4.6): one YAML mapping, a version DataHub reads, valid against its ODCS schema, its own `id`, in a folder ctx reads, each server's environment mapped where `contract_envs` is set. In no preset | error |
+| ODC001–ODC006 | A data contract in a repo whose `profile` names `odcs` (§4.6): one YAML mapping, a version DataHub reads, valid against its ODCS schema, its own `id`, in a folder ctx reads, and, where `contract_envs` is set, the environment of the server DataHub links mapped. In no preset | error |
+| ODC007 | Where `contract_envs` is set, the server DataHub links has no `environment`, so its table is linked under `PROD` (§4.6). In no preset | warning |
 | PRF001–PRF003 | Profile and standard versions in `ctx.yaml` | error (PRF003 warning) |
 | KND001 | A page's `id` prefix disagrees with its `type` (§4.1) | error |
 | DOM001 | `domain` names a domain `ctx.yaml` does not declare (§4.1) | error |

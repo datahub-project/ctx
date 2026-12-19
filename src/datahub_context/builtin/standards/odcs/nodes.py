@@ -3,16 +3,22 @@
 """ODCS contracts as nodes: each `schema[]` entry of a contract is a logical Dataset on DataHub's `odcs` platform,
 named `<contract id>.<schema name>` (the name DataHub's `odcs` source gives it). Its fields are the contract's file:
 the DataHub target hands each contract to that source, which builds the logical dataset, its schema, assertions and
-data contract, so DataHub keeps the one ODCS mapping. A contract `ctx check` reports an error on is not published."""
+data contract, so DataHub keeps the one ODCS mapping. A contract `ctx check` reports an error on is not published:
+always for ODC001-ODC004 (DataHub could not read it, or two contracts would write one dataset), and for any other
+rule only while the repo's `rules:` runs it as an error."""
 
 from typing import Any
 
+from datahub_context import ruleset
 from datahub_context.ir import Node, Origin, Resolve
 from datahub_context.lint import Finding
 from datahub_context.pages import Repo
 from datahub_context.standard import ODCS
 
 PLATFORM = "odcs"
+# The rules whose error holds a contract back whatever `rules:` says: DataHub's source would skip the contract, or
+# two contracts would write over one dataset.
+ALWAYS_HELD = frozenset({"ODC001", "ODC002", "ODC003", "ODC004"})
 
 
 def dataset_urn(contract_id: str, schema: str) -> str:
@@ -29,8 +35,12 @@ def nodes(
 ) -> list[Node]:
     out = []
     layout = repo.layout()
+    rules, _ = ruleset.resolve_or_default(repo.config())
     for path, doc, found in contracts:
-        errors = sorted({f.rule for f in found if f.level == "error"})
+        errors = sorted(
+            {f.rule for f in found if f.level == "error" and f.rule in ALWAYS_HELD}
+            | {f.rule for f in ruleset.apply(found, rules) if f.level == "error"}
+        )
         if doc is None or errors:
             at.unresolved(
                 f"contract in {path} (ctx check: {', '.join(errors) or 'ODC001'})"

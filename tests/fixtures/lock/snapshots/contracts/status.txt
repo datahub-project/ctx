@@ -53,13 +53,13 @@ next: ctx upgrade
   "project": "Example context",
   "root": ".",
   "rules": {
-    "active": 49,
+    "active": 50,
     "error": null,
     "presets": [
       "recommended-2026.11"
     ],
     "source": "ctx.yaml",
-    "summary": "49 of 66 ctx rules run (ctx.yaml rules: recommended-2026.11)"
+    "summary": "50 of 67 ctx rules run (ctx.yaml rules: recommended-2026.11)"
   },
   "schema": "ctx/v1",
   "semantic_models": 2,

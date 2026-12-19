@@ -3,8 +3,8 @@
 """The ODCS check, in a repo whose `profile` names `odcs`. Every YAML file under `contracts/` or
 `domains/<d>/contracts/` is one ODCS v3 contract (ODC001) in a version DataHub reads (ODC002) that validates against
 that version's schema (ODC003), and no two contracts share an id (ODC004). A YAML file in any other `contracts/`
-folder is reported rather than skipped (ODC005). Where ctx.yaml sets `contract_envs`, each server's environment is
-one it maps (ODC006)."""
+folder is reported rather than skipped (ODC005). Where ctx.yaml sets `contract_envs`, the server DataHub links has
+an environment (ODC007) that it maps (ODC006)."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -77,7 +77,7 @@ class Odcs(Standard):
                 f"or declare {folder} as a domain"
                 if folder
                 else "Move the file to contracts/ or a domain's contracts/ folder"
-            )
+            ) + ("; if it is not a contract, add it to `exclude` in ctx.yaml")
             out.append(
                 Finding(
                     p,
@@ -158,17 +158,41 @@ class Odcs(Standard):
             elif cid:
                 homes[cid] = path
             if envs is not None:
-                for server, environment in contract_envs.unmapped(doc, envs):
-                    found.append(
-                        Finding(
-                            path,
-                            "error",
-                            f"server {server}: environment {environment} is not in contract_envs in ctx.yaml, so "
-                            f"DataHub would link its table under PROD; add `{environment}: <DataHub env>` there",
-                            rule="ODC006",
-                        )
-                    )
+                found.extend(_linked_server_env(path, doc, envs))
         return out
+
+
+def _linked_server_env(
+    path: str, doc: dict[str, Any], envs: dict[str, str]
+) -> list[Finding]:
+    """With `contract_envs` set: the environment of the one server DataHub links. Its other servers are never
+    linked, so their environments do not matter."""
+    server = model.linked_server(doc)
+    if server is None:
+        return []
+    name = server.get("server")
+    environment = str(server.get("environment") or "").strip()
+    if not environment:
+        return [
+            Finding(
+                path,
+                "warning",
+                f"server {name}: DataHub links this server's table, and with no environment it links it under "
+                "PROD; set `environment` so contract_envs maps it, or ignore ODC007 if PROD is right",
+                rule="ODC007",
+            )
+        ]
+    if environment.lower() in envs:
+        return []
+    return [
+        Finding(
+            path,
+            "error",
+            f"server {name}: environment {environment} is not in contract_envs in ctx.yaml, so "
+            f"DataHub would link its table under PROD; add `{environment}: <DataHub env>` there",
+            rule="ODC006",
+        )
+    ]
 
 
 def _contract_heads(path: str) -> list[str]:

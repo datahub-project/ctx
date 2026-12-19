@@ -12,8 +12,9 @@ DEV maps each `servers[].environment` its contracts use to the env DataHub has i
               prod: PROD
 
 ODCS leaves `environment` free text, so ctx reads no env from it without this mapping. With it, ctx deploy gives
-DataHub's source a `server_overrides` entry per server of each contract, and ctx check reports a server whose
-environment the mapping leaves out (ODC006), since its table would be linked under PROD.
+DataHub's source a `server_overrides` entry per server of each contract. DataHub links only one server's table (the
+first whose type it maps), so ctx check looks at that server alone: an environment the mapping leaves out (ODC006)
+or no environment (ODC007) would link its table under PROD.
 """
 
 from typing import Any
@@ -22,6 +23,7 @@ KEY = "contract_envs"
 
 
 def datahub_target(config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The datahub target's settings in ctx.yaml, when they are a mapping (lint reads every setting through it)."""
     for t in ((config or {}).get("publish") or {}).get("targets") or []:
         if isinstance(t, dict) and isinstance(t.get("datahub"), dict):
             return t["datahub"]
@@ -100,8 +102,3 @@ def overrides(doc: dict[str, Any], envs: dict[str, str]) -> list[tuple[str, str]
         for server, environment in servers(doc)
         if environment.strip().lower() in envs
     ]
-
-
-def unmapped(doc: dict[str, Any], envs: dict[str, str]) -> list[tuple[str, str]]:
-    """Each (server, environment) of a contract that `envs` leaves out."""
-    return [(s, e) for s, e in servers(doc) if e.strip().lower() not in envs]

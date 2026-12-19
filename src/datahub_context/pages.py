@@ -145,16 +145,21 @@ class Layout:
 
     def under(self, path: str, folder: str) -> tuple[bool, str | None]:
         """(is `path` in a `<folder>/` of the conformed layer or of a domain, that domain). For `semantic` and
-        `ontology`, which keep their folders."""
+        `ontology`, which keep their folders. Every `/<folder>/` in the path is tried, so a domain whose own folder
+        has that name (`domains/contracts/contracts/`) is still read."""
         if path.startswith(folder + "/"):
             return True, None
-        head, sep, _ = path.partition(f"/{folder}/")
-        if not sep:
-            return False, None
-        domain = next((d for d, p in self.domains.items() if p == head), None)
-        if domain is None and head.startswith("domains/") and head.count("/") == 1:
-            domain = head.split("/")[1]
-        return domain is not None, domain
+        needle = f"/{folder}/"
+        at = path.find(needle)
+        while at != -1:
+            head = path[:at]
+            domain = next((d for d, p in self.domains.items() if p == head), None)
+            if domain is None and head.startswith("domains/") and head.count("/") == 1:
+                domain = head.split("/")[1]
+            if domain is not None:
+                return True, domain
+            at = path.find(needle, at + 1)
+        return False, None
 
     def standard_dirs(self, kind: str, domain: str | None) -> list[str]:
         """The folders `ctx new` would put a page of this kind in, for this domain."""

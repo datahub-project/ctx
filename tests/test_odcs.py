@@ -13,7 +13,7 @@ from datahub_context import contract_envs, ir, ruleset, standard, standards
 from datahub_context import deploy as dp
 from datahub_context.builtin.standards.odcs import model
 from datahub_context.builtin.standards.okf.listing import TOP_INDEXED
-from datahub_context.pages import Repo
+from datahub_context.pages import Layout, Repo
 
 sys.path.insert(0, str(Path(__file__).parent / "lock"))
 import collect  # noqa: E402 - the lock's helpers, as test_behavior_lock imports them
@@ -93,10 +93,11 @@ def test_a_contract_in_a_folder_ctx_does_not_read_is_reported(tmp_path):
     }
     assert found["domains/ads/teamx/contracts/clicks.yaml"].endswith(
         "domains/ads/teamx is not a domain in ctx.yaml. Move the file to domains/ads/contracts/, "
-        "or declare domains/ads/teamx as a domain"
+        "or declare domains/ads/teamx as a domain; if it is not a contract, add it to `exclude` in ctx.yaml"
     )
     assert found["guides/contracts/notes.yml"].endswith(
-        "Move the file to contracts/ or a domain's contracts/ folder"
+        "Move the file to contracts/ or a domain's contracts/ folder; if it is not a contract, add it to "
+        "`exclude` in ctx.yaml"
     )
     assert "ODC005" in ruleset.resolve(repo.config()).active
 
@@ -130,11 +131,11 @@ def test_a_domain_folder_named_contracts_has_its_contracts_read(tmp_path):
     }
     assert found["domains/contracts/teamx/contracts/nda.yaml"].endswith(
         "domains/contracts/teamx is not a domain in ctx.yaml. Move the file to domains/contracts/contracts/, "
-        "or declare domains/contracts/teamx as a domain"
+        "or declare domains/contracts/teamx as a domain; if it is not a contract, add it to `exclude` in ctx.yaml"
     )
     assert found["teams/ads/sub/contracts/clicks.yaml"].endswith(
         "teams/ads/sub is not a domain in ctx.yaml. Move the file to teams/ads/contracts/, "
-        "or declare teams/ads/sub as a domain"
+        "or declare teams/ads/sub as a domain; if it is not a contract, add it to `exclude` in ctx.yaml"
     )
 
 
@@ -152,7 +153,8 @@ def test_a_stray_contract_with_no_domain_folder_to_name_gets_the_general_fix(
     (found,) = [f for f in standard.findings(Repo(tmp_path)) if f.rule == "ODC005"]
     assert found.path == "domains/contracts/x.yaml"
     assert found.message.endswith(
-        "Move the file to contracts/ or a domain's contracts/ folder"
+        "Move the file to contracts/ or a domain's contracts/ folder; if it is not a contract, add it to "
+        "`exclude` in ctx.yaml"
     )
 
 
@@ -497,28 +499,157 @@ def test_contract_envs_links_a_server_under_the_env_its_environment_maps_to(
     )
 
 
-def test_a_server_whose_environment_contract_envs_leaves_out_is_reported(tmp_path):
-    repo = _repo(
-        tmp_path,
-        "  odcs: 3.1.0\npublish:\n  targets:\n    - datahub:\n        contract_envs: {Dev: DEV}\n",
+ENVS = "  odcs: 3.1.0\npublish:\n  targets:\n    - datahub:\n        contract_envs: {Dev: DEV}\n"
+KAFKA = "  - server: events\n    type: kafka\n    environment: uat\n    host: kafka.example.com\n"
+VARIABLE = "  - server: anywhere\n    type: ${PLATFORM}\n    environment: uat\n"
+
+
+def _first(server: str, contract: str) -> str:
+    """The contract with this server listed before the others."""
+    return contract.replace("servers:\n", "servers:\n" + server, 1)
+
+
+def _no_environment(contract: str) -> str:
+    return "".join(
+        line
+        for line in contract.splitlines(keepends=True)
+        if "environment:" not in line
     )
+
+
+@pytest.mark.parametrize(
+    ("servers", "rule", "named"),
+    [
+        # DataHub links the first server whose type it maps; a later server's environment does not matter.
+        (
+            _on_glue(CONTRACT, ("glue-dev", "dev", "a"), ("glue-uat", "uat", "b")),
+            None,
+            None,
+        ),
+        (
+            _on_glue(CONTRACT, ("glue-uat", "uat", "b"), ("glue-dev", "dev", "a")),
+            "ODC006",
+            "glue-uat",
+        ),
+        # Kafka is never linked, so the Glue server after it is the one checked.
+        (
+            _first(KAFKA, _on_glue(CONTRACT, ("glue-uat", "uat", "b"))),
+            "ODC006",
+            "glue-uat",
+        ),
+        # A type DataHub cannot read stops the search, as in its source: no table is linked.
+        (_first(VARIABLE, _on_glue(CONTRACT, ("glue-uat", "uat", "b"))), None, None),
+        # The linked server with no environment is linked under PROD: a warning, not an error.
+        (_no_environment(_on_glue(CONTRACT, ("glue", "dev", "a"))), "ODC007", "glue"),
+    ],
+    ids=[
+        "second-server",
+        "first-server",
+        "after-kafka",
+        "variable-type",
+        "no-environment",
+    ],
+)
+def test_contract_envs_checks_the_server_datahub_links(tmp_path, servers, rule, named):
+    repo = _repo(tmp_path, ENVS)
+    (tmp_path / "contracts" / "orders.yaml").write_text(servers)
+    found = [
+        f for f in standard.findings(Repo(tmp_path)) if f.rule in ("ODC006", "ODC007")
+    ]
+    if rule is None:
+        assert found == []
+        return
+    (only,) = found
+    assert (only.rule, only.path) == (rule, "contracts/orders.yaml")
+    assert only.message.startswith(f"server {named}: ")
+    assert only.level == ("error" if rule == "ODC006" else "warning")
+    assert {"ODC006", "ODC007"} <= ruleset.resolve(repo.config()).active
+
+
+def test_without_contract_envs_no_environment_is_checked(tmp_path):
+    """ctx reads no env from servers[].environment unless contract_envs maps it."""
+    _repo(tmp_path, "  odcs: 3.1.0\n")
     (tmp_path / "contracts" / "orders.yaml").write_text(
-        _on_glue(CONTRACT, ("glue-dev", "dev", "a"), ("glue-uat", "uat", "b"))
-    )
-    (found,) = [f for f in standard.findings(Repo(tmp_path)) if f.rule == "ODC006"]
-    assert found.path == "contracts/orders.yaml" and found.message.startswith(
-        "server glue-uat: environment uat is not in contract_envs"
-    )
-    # Without the setting, ctx reads no env from servers[].environment and reports none.
-    (tmp_path / "plain").mkdir()
-    _repo(tmp_path / "plain", "  odcs: 3.1.0\n")
-    (tmp_path / "plain" / "contracts" / "orders.yaml").write_text(
         _on_glue(CONTRACT, ("glue-uat", "uat", "b"))
     )
     assert not [
-        f for f in standard.findings(Repo(tmp_path / "plain")) if f.rule == "ODC006"
+        f for f in standard.findings(Repo(tmp_path)) if f.rule in ("ODC006", "ODC007")
     ]
-    assert "ODC006" in ruleset.resolve(repo.config()).active
+
+
+def test_ctx_knows_the_server_types_datahub_links():
+    """ctx keeps its own copy, so ctx check runs without acryl-datahub; this keeps it equal to DataHub's."""
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+    assert model.SERVER_TYPES == frozenset(config.SERVER_TYPE_TO_PLATFORM)
+
+
+GLUE_CATALOG = "https://glue.us-east-1.amazonaws.com/iceberg"
+# An Iceberg server (ODCS v3.2) in uat, listed before a Glue server in dev, with these catalog fields.
+ICEBERG_CATALOGS = {
+    "variable-catalog-url": ("catalogUrl: ${CATALOG}", False),
+    "variable-warehouse": (
+        f"catalogUrl: {GLUE_CATALOG}\n    warehouse: ${{WH}}",
+        False,
+    ),
+    "other-glue-catalog": (
+        f"catalogUrl: {GLUE_CATALOG}\n    warehouse: '123456789012:s3tablescatalog/b'",
+        False,
+    ),
+    "default-glue-catalog": (
+        f"catalogUrl: {GLUE_CATALOG}\n    warehouse: '123456789012'",
+        True,
+    ),
+    "other-catalog": ("catalogUrl: https://catalog.example.com/iceberg", True),
+}
+
+
+def _iceberg_first(catalog: str) -> str:
+    lake = (
+        "  - server: lake\n    type: iceberg\n    environment: uat\n    catalog: c\n"
+        f"    {catalog}\n    namespace: ns\n"
+    )
+    return _first(lake, _on_glue(ORDERS, ("glue-dev", "dev", "a"))).replace(
+        "apiVersion: v3.1.0", "apiVersion: v3.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("catalog", "linked"), ICEBERG_CATALOGS.values(), ids=ICEBERG_CATALOGS.keys()
+)
+def test_an_iceberg_server_datahub_refuses_stops_the_search(tmp_path, catalog, linked):
+    """DataHub's source refuses an Iceberg server whose catalog it cannot place, and links nothing, so its
+    environment holds nothing back. One it accepts is the linked server, and its environment is checked."""
+    _repo(tmp_path, ENVS.replace("odcs: 3.1.0", "odcs: 3.2.0"))
+    (tmp_path / "contracts" / "orders.yaml").write_text(_iceberg_first(catalog))
+    found = [
+        f.rule for f in standard.findings(Repo(tmp_path)) if f.rule.startswith("ODC")
+    ]
+    assert found == (["ODC006"] if linked else [])
+    held = ["contract in contracts/orders.yaml (ctx check: ODC006)"] if linked else []
+    assert _published(Repo(tmp_path))[1] == held
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        _on_glue(CONTRACT, ("glue-uat", "uat", "b"), ("glue-dev", "dev", "a")),
+        _first(KAFKA, _on_glue(CONTRACT, ("glue-uat", "uat", "b"))),
+        _first(VARIABLE, _on_glue(CONTRACT, ("glue-uat", "uat", "b"))),
+        *(_iceberg_first(catalog) for catalog, _ in ICEBERG_CATALOGS.values()),
+    ],
+    ids=["glue", "after-kafka", "variable-type", *ICEBERG_CATALOGS.keys()],
+)
+def test_ctx_picks_the_server_datahubs_source_links(tmp_path, contract):
+    """ctx checks the server DataHub's source links, so the two must pick the same one."""
+    mapper = pytest.importorskip("datahub.ingestion.source.odcs.odcs_mapper")
+    from datahub.ingestion.source.odcs.odcs_config import ODCSSourceConfig
+    from datahub.ingestion.source.odcs.odcs_models import ODCSContract
+
+    doc = model.load(contract)  # as ctx and the source read it
+    config = ODCSSourceConfig(path=str(tmp_path))
+    resolved, _ = mapper._resolve_server(ODCSContract.model_validate(doc), config)
+    ours = model.linked_server(doc)
+    assert (ours or {}).get("server") == (resolved.server.server if resolved else None)
 
 
 @pytest.mark.parametrize(
@@ -636,3 +767,93 @@ def test_ctx_checks_summary_counts_the_contracts_it_read(tmp_path):
         "data contract"
         not in CliRunner().invoke(main, ["check", "-C", str(tmp_path)]).output
     )
+
+
+def _published(repo: Repo) -> tuple[list[str], list[str]]:
+    """(the contracts ctx deploy would hand to DataHub's source, what it holds back and why)."""
+    unresolved: list[str] = []
+    at = ir.Resolve(
+        platform="datahub",
+        owner_repo="example-org/analytics",
+        domains={},
+        link=lambda p: [],
+        domain=lambda d: None,
+        table=lambda fqn: None,
+        owners=lambda v: [],
+        terms=lambda v: [],
+        page_tables=lambda fm: [],
+        pages=lambda: [],
+        document=lambda page: "",
+        owners_written=lambda path, v: None,
+        unresolved=unresolved.append,
+    )
+    nodes = standard.implementation("odcs").nodes(repo, at)
+    return sorted({n.fields["path"] for n in nodes}), unresolved
+
+
+ORDERS_ON_UAT = _on_glue(ORDERS, ("glue-uat", "uat", "b"))
+# A rules block runs nothing without `extends` or `select`.
+EXTENDS = "rules:\n  extends: recommended-2026.11\n"
+
+
+def _reported(repo: Repo, rule: str) -> list[str]:
+    """The level of each finding of this rule that ctx check reports, after `rules:`."""
+    rules, _ = ruleset.resolve_or_default(repo.config())
+    return [
+        f.level for f in ruleset.apply(standard.findings(repo), rules) if f.rule == rule
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rules", "reported", "held"),
+    [
+        ("", ["error"], ["contract in contracts/orders.yaml (ctx check: ODC006)"]),
+        (EXTENDS + "  ignore: [ODC006]\n", [], []),
+        (EXTENDS + "  severity: {ODC006: warning}\n", ["warning"], []),
+    ],
+    ids=["error", "ignored", "warning"],
+)
+def test_odc006_holds_a_contract_back_only_while_it_runs_as_an_error(
+    tmp_path, rules, reported, held
+):
+    """A team that turns ODC006 off, or down to a warning, has chosen to link the table under PROD."""
+    _repo(tmp_path, ENVS + rules)
+    (tmp_path / "contracts" / "orders.yaml").write_text(ORDERS_ON_UAT)
+    assert _reported(Repo(tmp_path), "ODC006") == reported
+    published, unresolved = _published(Repo(tmp_path))
+    assert unresolved == held
+    assert published == ([] if held else ["contracts/orders.yaml"])
+
+
+def test_odc007_never_holds_a_contract_back(tmp_path):
+    _repo(tmp_path, ENVS)
+    (tmp_path / "contracts" / "orders.yaml").write_text(
+        _no_environment(_on_glue(ORDERS, ("glue", "dev", "a")))
+    )
+    assert _published(Repo(tmp_path)) == (["contracts/orders.yaml"], [])
+
+
+def test_an_ignored_schema_error_still_holds_a_contract_back(tmp_path):
+    """DataHub's source refuses a contract that breaks its schema, so ignoring ODC003 cannot publish it."""
+    _repo(tmp_path, "  odcs: 3.1.0\n" + EXTENDS + "  ignore: [ODC003]\n")
+    (tmp_path / "contracts" / "orders.yaml").write_text(
+        ORDERS + "unknownTopLevelKey: 1\n"
+    )
+    assert _reported(Repo(tmp_path), "ODC003") == []
+    assert _published(Repo(tmp_path)) == (
+        [],
+        ["contract in contracts/orders.yaml (ctx check: ODC003)"],
+    )
+
+
+def test_a_domain_whose_folder_is_named_contracts_is_read_under_it():
+    layout = Layout(domains={"contracts": "domains/contracts"})
+    assert layout.under("domains/contracts/contracts/x.yaml", "contracts") == (
+        True,
+        "contracts",
+    )
+    assert Layout().under("domains/contracts/contracts/x.yaml", "contracts") == (
+        True,
+        "contracts",
+    )
+    assert Layout().under("guides/contracts/x.yaml", "contracts") == (False, None)
