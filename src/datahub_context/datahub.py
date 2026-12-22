@@ -13,6 +13,7 @@ from urllib.parse import quote
 import requests
 
 from datahub_context.identity import Backlink, backlink
+from datahub_context.tables import StaticResolver, keeps_case
 
 ANCHOR_SUBTYPE = "Semantic Anchor"
 DATASET = re.compile(r"urn:li:dataset:\(urn:li:dataPlatform:[^,]+,([^,]+),")
@@ -49,19 +50,20 @@ _EVAL = """query($u:String!){ eval(urn:$u){ FIELDS } }""".replace(
 _DOMAIN = " domain { domain { urn properties { name } } }"
 
 
-# Platforms whose DataHub connector keeps a table name's case in its dataset URN (BigQuery's has no option to
-# lower-case one); the SQL connectors lower-case identifiers.
-KEEP_CASE_PLATFORMS = frozenset({"bigquery"})
 DATASET_PLATFORM = re.compile(r"urn:li:dataset:\(urn:li:dataPlatform:([^,]+),")
 
 
-def table_of(dataset_urn: str) -> str | None:
-    """The `table:` id of a dataset URN: lower-cased, but as the URN spells it on a platform that keeps case."""
+def table_of(dataset_urn: str, tables: StaticResolver | None = None) -> str | None:
+    """The `table:` id of a dataset URN: lower-cased, but as the URN spells it where names keep case: the repo's
+    `sync.table_case` on its warehouse (`tables`), else the platform's default (`tables.keeps_case`)."""
     m = DATASET.match(dataset_urn)
     if not m:
         return None
     p = DATASET_PLATFORM.match(dataset_urn)
-    keep = p is not None and p.group(1).lower() in KEEP_CASE_PLATFORMS
+    platform = p.group(1).lower() if p else None
+    keep = p is not None and (
+        tables.keeps_case(platform) if tables else keeps_case(platform)
+    )
     return f"table:{m.group(1) if keep else m.group(1).lower()}"
 
 

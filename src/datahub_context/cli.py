@@ -893,6 +893,7 @@ def _table_settings(repo: Any) -> dict[str, Any]:
         "platforms": im.table_platforms(cfg),
         "template": im.table_template(cfg),
         "keep_case": im.keeps_table_case(cfg),
+        "case": im.table_case(cfg),
         "dialect": im.sql_dialect(cfg),
     }
 
@@ -1116,7 +1117,8 @@ def _suggest_datasets(
         )
     else:
         click.echo(
-            "    Match the platform, env and case of these in sync.table_dataset_urn, or the table ids in the pages",
+            "    Match the platform and env of these in sync.table_dataset_urn (and their case with sync.table_case), "
+            "or the table ids in the pages",
             err=True,
         )
 
@@ -2754,6 +2756,7 @@ def import_evals_cmd(
         existing=[(p.path, p.fm) for p in repo.pages({"eval"})],
         taken=[f for f in repo.files() if f.startswith("shared/evals/")],
         table_template=tables["template"],
+        table_case=tables.get("case"),
         domains=list(repo.config().get("domains") or {}),
     )
     clash = None if force else _clash(repo_path, root, res.files)
@@ -3048,6 +3051,7 @@ def _import_evals_from(
         existing=existing,
         taken=[f for f in repo.files() if f.startswith("shared/evals/")],
         table_template=tables["template"],
+        table_case=tables.get("case"),
         domains=list(repo.config().get("domains") or {}),
     )
     skipped += [
@@ -7894,18 +7898,22 @@ def _deploy(
         if missing_tables:
             click.echo(
                 f"  ! {len(missing_tables)} of {len(graph.get('table_links') or {})} linked table(s) are not in "
-                "DataHub, so their links lead nowhere. Check the platform, env and case in "
-                "sync.table_dataset_urn:",
+                "DataHub, so their links lead nowhere. Check the platform and env in sync.table_dataset_urn, and "
+                "set sync.table_case (lower or keep) if your connector cases names otherwise:",
                 err=True,
             )
+            rules = graph.get("table_rules") or {}
             for t, u in list(missing_tables.items())[:10]:
-                click.echo(f"    {t} -> {u}", err=True)
+                how = f" ({rules[t]})" if t in rules else ""
+                click.echo(f"    {t} -> {u}{how}", err=True)
             _suggest_datasets(
                 run_gql,
                 missing_tables,
                 (at_ref.config().get("sync") or {}).get("table_dataset_urn"),
                 linked=len(graph.get("table_links") or {}) - len(missing_tables),
             )
+        for bad in graph.get("config_errors") or []:
+            click.echo(f"  ! ctx.yaml {bad} (ignored)", err=True)
         # The datasets published evals require an answer to reference: one DataHub lacks makes that condition
         # unmeetable. Checked here, where it is printed: not under --json or --check.
         missing_eval_tables: dict[str, str] = {}

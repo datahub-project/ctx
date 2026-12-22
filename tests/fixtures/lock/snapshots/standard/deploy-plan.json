@@ -12,6 +12,7 @@
   ],
   "codeowners_file": "CODEOWNERS",
   "codeowners_url": "https://github.com/example-org/context/blob/main/CODEOWNERS",
+  "config_errors": [],
   "docs": {
     "domains/engagement/decisions/session-timeout.md": {
       "domain": null,
@@ -641,6 +642,10 @@
   "table_links": {
     "table:db.s.accounts": "urn:li:dataset:(urn:li:dataPlatform:snowflake,db.s.accounts,PROD)",
     "table:db.s.events": "urn:li:dataset:(urn:li:dataPlatform:snowflake,db.s.events,PROD)"
+  },
+  "table_rules": {
+    "table:db.s.accounts": "lower-cased, as snowflake's connector does by default",
+    "table:db.s.events": "lower-cased, as snowflake's connector does by default"
   },
   "table_template": true,
   "unresolved": [

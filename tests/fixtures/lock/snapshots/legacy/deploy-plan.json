@@ -2,6 +2,7 @@
   "codeowners": [],
   "codeowners_file": null,
   "codeowners_url": null,
+  "config_errors": [],
   "docs": {
     "domains/sales/decisions/stage-names.md": {
       "domain": null,
@@ -101,6 +102,9 @@
   "self_links": {},
   "table_links": {
     "table:db.s.opps": "urn:li:dataset:(urn:li:dataPlatform:snowflake,db.s.opps,PROD)"
+  },
+  "table_rules": {
+    "table:db.s.opps": "lower-cased, as snowflake's connector does by default"
   },
   "table_template": true,
   "unresolved": [

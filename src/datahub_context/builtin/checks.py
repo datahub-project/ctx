@@ -76,4 +76,8 @@ class DeployPlanCheck(Check):
                     rule="DPL001",
                 ),
             )
+        findings += [
+            Finding("ctx.yaml", "warning", f"{e} (ctx ignores it)", rule="DPL001")
+            for e in graph.get("config_errors") or []
+        ]
         return CheckResult(findings=findings)
