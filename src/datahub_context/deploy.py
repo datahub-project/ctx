@@ -49,11 +49,12 @@ from datahub_context import (
 from datahub_context import lifecycle as lc
 from datahub_context.builtin.standards.okf.nodes import DOC_REFS
 from datahub_context.builtin.standards.ossie import model as ossie
-from datahub_context.datahub import dataset_urn
 from datahub_context.identity import file_urn, unparseable_urn
 from datahub_context.ir import Node, Resolve, as_list, metric_urn
 from datahub_context.ir import model_urn as model_urn  # re-exported, as metric_urn is
 from datahub_context.pages import Repo
+from datahub_context.tables import StaticResolver
+from datahub_context.tables import config_errors as table_config_errors
 
 # Files in the context root that are tooling, generated listings or folder notes, not content for readers.
 SKIP_NAMES = {"AGENTS.md", "CLAUDE.md", "README.md", "index.md", "log.md"}
@@ -608,14 +609,21 @@ def plan(
         return urn
 
     table_links: dict[str, str] = {}
+    table_rules: dict[str, str] = {}
+    tables = StaticResolver.of(cfg)
+    # A value ctx does not know is reported, and the platform's default used.
+    config_errors = table_config_errors(cfg)
 
-    def table(fqn: str) -> str | None:
-        if not table_template:
-            unresolved.add(f"table:{fqn}")
+    def table(name: str) -> str | None:
+        r = tables.resolve(name)
+        if not r.urn:
+            unresolved.add(
+                f"table:{name}" if not table_template else f"table:{name} ({r.why_not})"
+            )
             return None
-        urn = dataset_urn(table_template, fqn)
-        table_links[f"table:{fqn}"] = urn
-        return urn
+        table_links[f"table:{name}"] = r.urn
+        table_rules[f"table:{name}"] = r.rule
+        return r.urn
 
     def owners_of(values: Any) -> list[str]:
         # Read as an eval's owners are; `check_owners` then leaves out the ones DataHub does not have.
@@ -672,6 +680,7 @@ def plan(
         document=doc_urn,
         owners_written=note_owners,
         unresolved=unresolved.add,
+        tables=tables,
     )
     documents: list[Node] = []
     # Each contract file (from the git repo root) and the logical datasets DataHub's `odcs` source builds from it.
@@ -945,10 +954,14 @@ def plan(
         "metrics": sorted(metrics.values(), key=lambda m: (m["path"], m["id"])),
         "models": sorted(models.values(), key=lambda m: (m["path"], m["id"])),
         "unresolved": sorted(unresolved),
+        # ctx.yaml values ctx does not know, and ignores.
+        "config_errors": config_errors,
         # Links a page makes to itself, left out (`self_link_note` says so).
         "self_links": dict(sorted(self_links.items())),
         # Each table id and the dataset URN the template made of it; `ctx deploy` checks DataHub has each one.
         "table_links": dict(sorted(table_links.items())),
+        # How each was made (`tables.StaticResolver`): a prediction until DataHub is asked.
+        "table_rules": dict(sorted(table_rules.items())),
         "table_template": bool(table_template),
         # Each file's owners as written, looked up by `check_owners` before anything is published.
         "owners": dict(sorted(owner_files.items())),

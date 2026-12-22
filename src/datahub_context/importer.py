@@ -22,7 +22,6 @@ import yaml
 from datahub_context import eval_version as ev
 from datahub_context.datahub import (
     ANCHOR_SUBTYPE,
-    KEEP_CASE_PLATFORMS,
     DataHub,
     Document,
     domain_of,
@@ -31,6 +30,7 @@ from datahub_context.datahub import (
 from datahub_context.eval_format import split_marker
 from datahub_context.pages import AGENT_FILES as CTX_AGENT_FILES
 from datahub_context.pages import NOT_PAGES, STANDARD_DIRS, TYPE_KIND, id_key
+from datahub_context.tables import StaticResolver, keeps_case
 
 UPPER = re.compile(r"\b([A-Z][A-Z0-9_]*\.[A-Z][A-Z0-9_]*\.[A-Z][A-Z0-9_]*)\b")
 # The first part may hold hyphens (a BigQuery project, `my-project.analytics.events`). Not after a `/`, `@`, `:`
@@ -1473,12 +1473,18 @@ def warehouse_platform(cfg: object) -> str | None:
     return (m.group(1).strip() or None) if m else None
 
 
+def table_case(cfg: object) -> str | None:
+    """ctx.yaml's `sync.table_case`, when set."""
+    sync = cfg.get("sync") if isinstance(cfg, dict) else None
+    value = sync.get("table_case") if isinstance(sync, dict) else None
+    return str(value) if value else None
+
+
 def keeps_table_case(cfg: object) -> bool:
-    """Whether table names keep the case they are written in: only on a warehouse whose DataHub connector keeps it in
-    dataset URNs (BigQuery's `my-project.Analytics.Events`). The SQL connectors (Snowflake, Redshift, Postgres,
-    Databricks, ...) lower-case names, and so does ctx for them and when no warehouse is named."""
-    platform = warehouse_platform(cfg)
-    return platform is not None and platform.lower() in KEEP_CASE_PLATFORMS
+    """Whether table names keep the case they are written in: where `sync.table_case: keep` says so, or on a warehouse
+    whose DataHub connector keeps it in dataset URNs by default (BigQuery's `my-project.Analytics.Events`, SQL
+    Server). Elsewhere, and when no warehouse is named, ctx lower-cases them (`tables`)."""
+    return keeps_case(warehouse_platform(cfg), table_case(cfg))
 
 
 def sql_dialect(cfg: object) -> str | None:
@@ -1556,10 +1562,10 @@ EVAL_CONDITIONS = ("LLM_JUDGE", "ASSET_REFERENCE")
 
 
 def _criteria(
-    conditions: Sequence[dict], table_template: str | None
+    conditions: Sequence[dict], tables: StaticResolver
 ) -> tuple[list[dict], list[str]]:
-    """`criteria` for every ASSET_REFERENCE condition: `uses: table:…` for a required dataset the repo's template
-    rebuilds exactly, else `references: <urn>`; then `must_not_reference` for each forbidden asset. Also the
+    """`criteria` for every ASSET_REFERENCE condition: `uses: table:…` for a required dataset deploy would link back
+    to exactly (`tables`), else `references: <urn>`; then `must_not_reference` for each forbidden asset. Also the
     required URNs, in order."""
     must: list[str] = []
     must_not: list[str] = []
@@ -1571,12 +1577,8 @@ def _criteria(
         must_not += [u for u in ref.get("mustNotReference") or [] if u not in must_not]
     out: list[dict] = []
     for u in must:
-        table = table_of(u)
-        rebuilt = (
-            table_template.replace("{fqn}", table.split(":", 1)[1])
-            if table and table_template
-            else None
-        )
+        table = table_of(u, tables)
+        rebuilt = tables.resolve(table.split(":", 1)[1]).urn if table else None
         out.append({"uses": table} if rebuilt == u else {"references": u})
     out += [{"must_not_reference": u} for u in must_not]
     return out, must
@@ -1591,6 +1593,7 @@ def import_evals(
     taken: Iterable[str] = (),
     table_template: str | None = None,
     domains: Iterable[str] = (),
+    table_case: str | None = None,
 ) -> ImportResult:
     """Evals start in shared/evals with a suggested domain; a domain adopts them in a later PR.
 
@@ -1611,6 +1614,7 @@ def import_evals(
     An eval read from a file (`ctx import evals --from`, §7.3.4) carries `ctx`: `slug` (its file name), `names` (a
     name per LLM_JUDGE condition, by position, or None), `extra` and `source`. It may have no `urn`: it then lives
     only in the repo."""
+    resolver = StaticResolver(table_template, table_case)
     by_table, _ = guide_index(list(guides))
     mine: dict[str, str] = {}  # URN -> the eval's file
     used: set[str] = {Path(p).stem for p in taken}
@@ -1671,8 +1675,10 @@ def import_evals(
             if is_sql
             else []
         )
-        criteria, must = _criteria(conditions, table_template)
-        covers = unique_ids([*covers, *filter(None, (table_of(u) for u in must))])
+        criteria, must = _criteria(conditions, resolver)
+        covers = unique_ids(
+            [*covers, *filter(None, (table_of(u, resolver) for u in must))]
+        )
         sugg = suggest_domain(covers, "", by_table, {}) or _domain_from_folder(
             local.get("path"), covers, by_table, domains
         )

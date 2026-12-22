@@ -423,13 +423,14 @@ def test_table_mentions_keep_case_when_asked():
         ({"sync": {"table_dataset_urn": urn_for("postgres")}}, False),
         ({"sync": {"table_dataset_urn": urn_for("databricks")}}, False),
         ({"sync": {"table_dataset_urn": urn_for("BigQuery")}}, True),
+        ({"sync": {"table_dataset_urn": urn_for("mssql")}}, True),
         ({"sync": {"table_dataset_urn": urn_for("snowflake")}}, False),
         ({"sync": {"table_dataset_urn": urn_for("dbt")}}, False),
         ({}, False),
         ({"sync": "x"}, False),
     ],
 )
-def test_only_bigquery_keeps_table_case(cfg, keep):
+def test_platforms_whose_connector_keeps_case_keep_table_case(cfg, keep):
     from datahub_context.importer import keeps_table_case
 
     assert keeps_table_case(cfg) is keep
@@ -528,14 +529,13 @@ def test_existing_tables_takes_instance_and_env_from_the_template():
 
 
 def test_lookup_and_deploy_build_the_same_dataset_urn(make_repo):
-    from datahub_context import deploy as dp
-    from datahub_context.datahub import dataset_urn, table_dataset_urns
+    from datahub_context.datahub import table_dataset_urns
+    from datahub_context.tables import StaticResolver
 
     template = "urn:li:dataset:(urn:li:dataPlatform:bigquery,eu.{fqn},DEV)"
     fqn = "my-project.Analytics.Events"
-    assert dp.dataset_urn is dataset_urn
     assert table_dataset_urns(fqn, ("bigquery",), template) == [
-        dataset_urn(template, fqn)
+        StaticResolver(template).resolve(fqn).urn
     ]
 
 

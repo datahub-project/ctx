@@ -182,6 +182,7 @@ Rules for ctx itself:
 | `domains.<d>` | yes | `{name, path}` for each domain. `path` is the domain's folder from the context root, `domains/<d>` by default (a nested domain's: below). A page's domain comes from the file, then from the longest `path` holding it (§4.1). |
 | `sync.table_document_urn` | yes | URN template for table pages with no identity-map entry; `{fqn}` and `{fqn_dashed}` expand. |
 | `sync.table_dataset_urn` | yes | The DataHub dataset a `table:` id names, e.g. `urn:li:dataset:(urn:li:dataPlatform:snowflake,{fqn},PROD)`. `ctx deploy` links pages to datasets through it (§7.7); without it, table ids are not linked. `ctx init --table-platform <platform>` writes it; without the flag, `ctx init` writes it commented out. |
+| `sync.table_case` | no | `lower` or `keep`: how a table name is cased in its dataset URN, for a warehouse whose DataHub connector is set otherwise than its default (§7.7, table names). Without it, the platform's default. |
 | `vocabulary` | no | Preferred terms for agent-written lines (`verbs`, `terms`: preferred word to the words to avoid). |
 | `rules` | yes | Which rules `ctx check` and `ctx test` report (§7.6): `extends`, `select`, `ignore`, `severity`. Absent: the default preset. |
 | `publish.targets` | no | Where `ctx deploy` publishes: `datahub` (§7.7), with its settings: `deploy` (what a merge to main does: `dry_run`, which `ctx init` writes, or `merge`, the default), `okf`, `import_mode`, `parent`, `write_back`, `evals` (on by default: publish the evals as DataHub Cloud's hosted evals, §5.6), `drift_check`, `drift_diff` (what the drift issue may show of DataHub's text: `private_only`, the default, `always` or `never`), `related_asset_types`, `metric_platform`, `contract_envs` (each data contract `servers[].environment` to the DataHub env its tables are under, §4.6). |
@@ -1512,6 +1513,22 @@ ctx adds three things, all read from frontmatter at `--ref`:
      and terms from it alone, so they are attributed to the file and sync-back does not read them as edits made
      in DataHub.
 
+   **Table names.** A `table:` id, an Ossie `source` and an eval criterion's table go through one resolver, which
+   mints the dataset URN as the platform's DataHub connector does by default: Snowflake lower-cases; BigQuery,
+   DB2, SQL Server, MySQL and MariaDB keep the name as written; Postgres lower-cases unquoted parts and keeps quoted ones; Oracle
+   lower-cases unquoted and all-upper parts and keeps quoted mixed-case ones; any other platform is lower-cased, as
+   DataHub's SQL lineage does. MySQL, MariaDB, Hive, Glue and Athena name `<database>.<table>`; Snowflake,
+   BigQuery, DB2, SQL Server, Postgres, Redshift, Databricks, Trino and Presto name
+   `<database>.<schema>.<table>`, and on these a name of another shape is unresolved, unless the template
+   puts text before or after `{fqn}` (a project or platform instance), when the rest of the name may have any shape. Oracle names
+   `<schema>.<table>`, or `<database>.<schema>.<table>` when its connector adds the database, and ctx takes either. On any other platform a name
+   has however many parts it has, and one ctx cannot read as parts (an object store path) is linked as written.
+   `sync.table_case` (`lower`, `keep`) overrides the default on the repo's warehouse, including an Ossie dataset
+   whose DATAHUB extension names that platform; it is never applied to another platform. A value ctx does not know
+   is listed as `config_errors` and ignored. Import writes a table id for a dataset only when this resolver links
+   the id back to the same URN. The plan lists the rule behind each link (`table_rules`); until ctx asks DataHub,
+   each is a prediction, and `ctx deploy` names the rule beside each table DataHub does not have.
+
    A reference that names nothing is listed as `unresolved` in the output and not linked. With no
    `sync.table_dataset_urn`, the table ids are reported together (`tables_not_linked`) as one missing setting.
    Each dataset URN the template makes is looked up in DataHub before publishing; the ones DataHub does not have
@@ -1532,9 +1549,10 @@ ctx adds three things, all read from frontmatter at `--ref`:
    `ai_context` (synonyms, instructions, examples), upstream datasets, owners and terms. A semantic model publishes
    as a Semantic Model named for it, carrying the model file as its definition; its metrics' upstream datasets are
    the datasets each expression names, resolved through the dataset's DATAHUB extension, else
-   `sync.table_dataset_urn`. A `source` is read as `<database>.<schema>.<table>`, each part bare (hyphens allowed,
-   as in BigQuery project ids), `"quoted"` or `` `quoted` ``, quotes removed and `,` `(` `)` percent-encoded as in
-   any URN part. A source ctx cannot read so, or with a `.` inside a quoted part, is listed as unresolved. An inline metric belongs to a Semantic Model per domain (`…,<domain>,<domain>_pages`) and
+   `sync.table_dataset_urn`, cased as above (table names). A `source` is read as `<database>.<schema>.<table>`,
+   each part bare (hyphens allowed, as in BigQuery project ids), `"quoted"` or `` `quoted` ``, quotes removed and
+   `,` `(` `)` percent-encoded as in any URN part. A source ctx cannot read so, or with a `.` inside a quoted part,
+   is listed as unresolved. A DATAHUB extension's `platform` is cased as that platform's connector does. An inline metric belongs to a Semantic Model per domain (`…,<domain>,<domain>_pages`) and
    takes the page's owners, terms and tables unless its DATAHUB extension says otherwise, and shows as the page's
    `title` (Ossie's `name` is an identifier). Each Metric and Semantic Model links to the git file that defines it
    ("Defined in git"), since a document cannot link to a Metric. The datahub target's `metric_platform` changes the platform.

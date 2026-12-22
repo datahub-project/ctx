@@ -124,12 +124,11 @@ def test_a_plain_name_keeps_its_urn(tmp_path):
             BIGQUERY,
             "urn:li:dataset:(urn:li:dataPlatform:bigquery,my-proj.Sales.Orders,PROD)",
         ),
-        # Quotes are removed; case is kept as written. Matching the casing DataHub stores is the table
-        # resolver's job, not a guess here.
+        # Quotes are removed, and the name cased as Snowflake's connector does by default (`tables`).
         (
             '"ANALYTICS"."PUBLIC"."Orders"',
             SNOWFLAKE,
-            "urn:li:dataset:(urn:li:dataPlatform:snowflake,ANALYTICS.PUBLIC.Orders,PROD)",
+            "urn:li:dataset:(urn:li:dataPlatform:snowflake,analytics.public.orders,PROD)",
         ),
         (
             "`my-proj`.`sales`.`orders`",
@@ -141,6 +140,12 @@ def test_a_plain_name_keeps_its_urn(tmp_path):
             '"db"."s"."orders(v2)"',
             SNOWFLAKE,
             "urn:li:dataset:(urn:li:dataPlatform:snowflake,db.s.orders%28v2%29,PROD)",
+        ),
+        # Without a template line for its warehouse, the table is resolved for the platform the template names.
+        (
+            'shop.public."MyTable"',
+            "urn:li:dataset:(urn:li:dataPlatform:postgres,{fqn},PROD)",
+            "urn:li:dataset:(urn:li:dataPlatform:postgres,shop.public.MyTable,PROD)",
         ),
     ],
 )
@@ -192,3 +197,56 @@ def test_a_model_in_an_older_or_unknown_ossie_is_still_an_error(tmp_path):
             _repo(tmp_path / version, _model("db.s.orders", version=version))
         )
         assert found and all(f.rule == "OSS002" and f.level == "error" for f in found)
+
+
+MYSQL = "urn:li:dataset:(urn:li:dataPlatform:mysql,{fqn},PROD)"
+
+
+def test_a_source_on_a_two_part_platform_links(tmp_path):
+    # MySQL's connector keeps the case the database returns.
+    g = _plan(_repo(tmp_path, _model("Shop.Orders"), MYSQL))
+    assert g["metrics"][0]["upstream_datasets"] == [
+        "urn:li:dataset:(urn:li:dataPlatform:mysql,Shop.Orders,PROD)"
+    ]
+
+
+def test_a_source_not_in_its_platforms_shape_says_so_and_where(tmp_path):
+    g = _plan(_repo(tmp_path, _model("a.shop.orders"), MYSQL))
+    assert g["metrics"][0]["upstream_datasets"] == []
+    assert any(
+        "<database>.<table>" in u and "domains/sales/semantic/sales.yaml" in u
+        for u in g["unresolved"]
+    )
+
+
+def _with_platform(source: str, platform: str) -> str:
+    return _model(source).replace(
+        f"    source: '{source}'\n",
+        f"    source: '{source}'\n    nonportable_extensions: [{{vendor_name: DATAHUB, data: {{platform: {platform}}}}}]\n",
+    )
+
+
+def test_a_datahub_platform_on_the_repos_warehouse_follows_table_case(tmp_path):
+    repo = _repo(tmp_path, _with_platform("DB.S.Orders", "snowflake"))
+    cfg = repo.config()
+    cfg["sync"]["table_case"] = "keep"
+    g = dp.plan(repo, "example-org/analytics", cfg, {})
+    assert g["metrics"][0]["upstream_datasets"] == [
+        "urn:li:dataset:(urn:li:dataPlatform:snowflake,DB.S.Orders,PROD)"
+    ]
+
+
+def test_a_datahub_platform_ctx_has_no_shape_for_links_the_source_as_written(tmp_path):
+    g = _plan(_repo(tmp_path, _with_platform("orders-v2", "kafka")))
+    assert g["metrics"][0]["upstream_datasets"] == [
+        "urn:li:dataset:(urn:li:dataPlatform:kafka,orders-v2,PROD)"
+    ]
+
+
+def test_an_unknown_table_case_is_a_config_error_not_an_unlinked_reference(tmp_path):
+    repo = _repo(tmp_path, _model("db.s.orders"))
+    cfg = repo.config()
+    cfg["sync"]["table_case"] = "Upper"
+    g = dp.plan(repo, "example-org/analytics", cfg, {})
+    assert g["config_errors"] == ["sync.table_case: lower or keep, not 'Upper'"]
+    assert not any("table_case" in u for u in g["unresolved"])

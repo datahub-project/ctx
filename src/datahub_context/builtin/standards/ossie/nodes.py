@@ -4,7 +4,6 @@
 page's inline `metric:` block is a Metric in its domain's model of page metrics. What DataHub needs beyond Ossie
 comes from the DATAHUB extension, else from the page. A metric defined twice is read where it is first found."""
 
-import re
 from typing import Any
 
 from datahub_context.builtin.standards.ossie import model as ossie
@@ -15,10 +14,10 @@ from datahub_context.ir import (
     as_list,
     metric_urn,
     model_urn,
-    urn_part,
 )
 from datahub_context.pages import Repo
 from datahub_context.standard import OSSIE
+from datahub_context.tables import StaticResolver
 
 
 def nodes(repo: Repo, at: Resolve) -> list[Node]:
@@ -115,19 +114,30 @@ def nodes(repo: Repo, at: Resolve) -> list[Node]:
             if dext.get("urn"):
                 urns[str(d.get("name"))] = str(dext["urn"])
             elif dext.get("platform") and source:
-                fqn = unquoted(source) or source
-                urns[str(d.get("name"))] = (
-                    f"urn:li:dataset:(urn:li:dataPlatform:{dext['platform']},{fqn},{dext.get('env') or 'PROD'})"
-                )
-            elif unquoted(source):
-                u = at.table(str(unquoted(source)))
-                if u:
-                    urns[str(d.get("name"))] = u
+                # The dataset's own platform, cased as that platform's connector does (or as ctx.yaml says, on the
+                # repo's own warehouse).
+                base = at.tables or StaticResolver(None)
+                r = base.for_platform(
+                    str(dext["platform"]), str(dext.get("env") or "PROD")
+                ).resolve(source)
+                if r.urn:
+                    urns[str(d.get("name"))] = r.urn
+                else:
+                    at.unresolved(
+                        f"dataset {d.get('name')} in {model.path}: source {r.why_not} (give the dataset's DATAHUB"
+                        " extension a urn)"
+                    )
             elif source:
-                at.unresolved(
-                    f"dataset {d.get('name')} in {model.path}: source {source!r} is not <database>.<schema>.<table>"
-                    " (give the dataset's DATAHUB extension a urn, or a platform)"
-                )
+                # The repo's warehouse (`sync.table_dataset_urn`); a name it cannot read says why, and which model
+                # names it.
+                r = at.tables.resolve(source) if at.tables else None
+                if r and not r.urn and at.tables.template:
+                    at.unresolved(
+                        f"dataset {d.get('name')} in {model.path}: source {r.why_not} (give the dataset's"
+                        " DATAHUB extension a urn, or a platform)"
+                    )
+                elif u := at.table(source):
+                    urns[str(d.get("name"))] = u
         for m, scope in ossie.metrics_of(doc):
             if m.get("name") and ossie.unwritten(m):
                 at.unresolved(
@@ -208,27 +218,6 @@ def nodes(repo: Repo, at: Resolve) -> list[Node]:
             str(page.fm.get("title") or ""),
         )
     return [*models.values(), *metrics.values()]
-
-
-# One identifier of a three-part table name: bare (BigQuery project ids have hyphens), or "quoted" or `quoted`.
-_PART = r'(?:"([^"]+)"|`([^`]+)`|([\w$-]+))'
-_TABLE = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
-
-
-def unquoted(source: str) -> str | None:
-    """`source` as <database>.<schema>.<table> with its quotes removed, when it is a three-part table name; else None.
-    A name quoted whole (`` `proj.ds.table` ``, as BigQuery allows) is read inside its quotes."""
-    text = source.strip()
-    if len(text) > 1 and text[0] == text[-1] == "`" and text.count("`") == 2:
-        text = text[1:-1]
-    m = _TABLE.fullmatch(text)
-    if not m:
-        return None
-    parts = [next(g for g in m.groups()[i : i + 3] if g) for i in (0, 3, 6)]
-    # A dot inside a quoted part would read as another part of the name.
-    if any("." in p for p in parts):
-        return None
-    return ".".join(urn_part(p) for p in parts)
 
 
 def _model_id(domain: str | None, name: str) -> str:

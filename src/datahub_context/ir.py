@@ -77,6 +77,8 @@ class Resolve:
     owners_written: Callable[[str, Any], None]
     # A reference that names nothing, with why.
     unresolved: Callable[[str], None]
+    # Resolves table names on any platform, with the repo's `sync.table_case` (`tables.StaticResolver`).
+    tables: Any = None
 
 
 # A tuple URN's separators, which DataHub's UrnEncoder percent-encodes inside a part.

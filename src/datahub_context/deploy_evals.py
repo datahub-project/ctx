@@ -29,6 +29,7 @@ from datahub_context import eval_version as ev
 from datahub_context.answer.selection import local_definition
 from datahub_context.deploy import owner_entries, owner_urn
 from datahub_context.pages import Layout, Repo
+from datahub_context.tables import StaticResolver
 
 KEY = "evals"
 NO_HOOK = (
@@ -238,7 +239,7 @@ def problems(target: dict[str, Any] | None) -> list[str]:
 
 
 def _assets(
-    criterion: Any, table_template: str | None
+    criterion: Any, tables: StaticResolver
 ) -> list[tuple[str, str | None, str | None]]:  # noqa: ANN401
     """Each (`mustReference` or `mustNotReference`, the DataHub URN, or why there is none) a `criteria` entry
     names. An entry with both `references` (or `uses`) and `must_not_reference` gives both."""
@@ -256,17 +257,10 @@ def _assets(
         text = str(value)
         if text.startswith("urn:li:"):
             out.append((key, text, None))
-        elif text.startswith("table:") and table_template:
-            out.append(
-                (key, str(table_template).replace("{fqn}", text.split(":", 1)[1]), None)
-            )
         elif text.startswith("table:"):
+            r = tables.resolve(text.split(":", 1)[1])
             out.append(
-                (
-                    key,
-                    None,
-                    f"criteria uses {text}: ctx.yaml has no sync.table_dataset_urn",
-                )
+                (key, r.urn, None if r.urn else f"criteria uses {text}: {r.why_not}")
             )
         else:
             out.append(
@@ -281,10 +275,15 @@ def build(
     e: dict[str, Any],
     path: str,
     reference: str | Sequence[str],
-    table_template: str | None,
+    table_template: StaticResolver | str | None,
 ) -> DeployEval:
     """One eval's YAML (`e`; `reference`: its accepted answers, or the single reference query and/or answer (§5.1))
     as `ctx deploy` publishes it."""
+    tables = (
+        table_template
+        if isinstance(table_template, StaticResolver)
+        else StaticResolver(table_template)
+    )
     outputs = (
         ([reference] if reference else [])
         if isinstance(reference, str)
@@ -313,7 +312,7 @@ def build(
     assets: dict[str, list[str]] = {"mustReference": [], "mustNotReference": []}
     not_mapped = []
     for c in e.get("criteria") or []:
-        for key, urn, why in _assets(c, table_template):
+        for key, urn, why in _assets(c, tables):
             if urn and urn not in assets[key]:
                 assets[key].append(urn)
             if why:
@@ -444,7 +443,7 @@ def collect_all(
     repo: Repo, cfg: dict[str, Any]
 ) -> tuple[list[DeployEval], list[str], list[NotRead]]:
     """`collect`, and the eval files ctx cannot read (§5.2): a hook neither publishes nor retires their evals."""
-    template = (cfg.get("sync") or {}).get("table_dataset_urn")
+    tables = StaticResolver.of(cfg)
     rules = codeowners.load(repo)[1]
     linked = domain_links(repo)
     layout = Layout.from_config(cfg)
@@ -468,7 +467,7 @@ def collect_all(
         if not e.get("question"):
             skipped.append(f"{path}: {e['id']} has no question")
             continue
-        built = build(e, path, ef.accepted(e, _beside(repo, path)), template)
+        built = build(e, path, ef.accepted(e, _beside(repo, path)), tables)
         entries, inherited = codeowners.effective(
             e.get("owners"), rules, repo.prefix + path
         )
