@@ -2541,3 +2541,106 @@ answers or SQL; exception messages and local variables; arguments. ctx's own sin
 project's public endpoint, which the datahub CLI uses. When another sink is installed, it replaces ctx's own,
 and an installed sink whose `enabled()` gives a reason sends nothing. The switches above apply to every sink. An
 installed sink may add fields of its own; it says which in its package's documentation.
+
+## 13. Entity linking (specified, not built)
+
+**Status:** decided, not built. A repo that uses none of it behaves as in §1–§12, except for two changes
+that apply to every repo (§13.5): deploy stops writing table links DataHub lacks, and `sync.table_document_urn`
+is deprecated.
+
+**Why.** A page is only found by an agent reading a table, a domain or a metric when deploy links it to that
+entity. Real catalogs make a name and a URN differ in many ways. A platform instance or a namespace puts a prefix
+before `db.schema.table`. One table exists on several platforms (a warehouse table and its dbt model), and their
+names can differ in case. Domains have generated URNs, and names that differ from the repo's. Entities are
+renamed, re-ingested under a new instance, or ingested after the page that names them. Today one template
+(`sync.table_dataset_urn`) turns every `table:` id into a URN, and deploy writes the link whether or not DataHub
+has the entity (§7.7). This section makes linking reliable on such catalogs. Pages keep naming entities the way
+people do, ctx resolves the names, and every resolution that is not a fixed rule is recorded in git and reviewed.
+
+### 13.1 References in pages
+
+Pages, evals, semantic models and contracts name entities by logical reference, never by tenant URN:
+
+| Reference | Names |
+|---|---|
+| `table:<db>.<schema>.<table>` | A dataset, through the page's source (§13.2). Unchanged from §4.1. |
+| `table:<db>.<schema>.<table>@<source>` | A dataset, through the named source. |
+| `table:<db>.<schema>.<table>#<column>` | A column. DataHub's related assets take no column, so deploy links the table and reports `column_link_degraded`. |
+| `domain:<slug>` | A repo domain, linked through the identity map (§6.1). Unchanged. |
+| `urn:li:…` | The entity itself, as an escape hatch. ctx check may suggest a logical reference instead. |
+
+`<source>` names a key under `sources:` in ctx.yaml, never a platform instance or a tenant fact, so a page stays
+the same on every tenant. An OKF `resource:` on a page that is about exactly one asset is read as a link to it.
+ctx accepts the URI forms producers write for a platform (a BigQuery table appears as an API URI and as console
+URLs) and writes one documented form.
+
+### 13.2 Sources in `ctx.yaml`
+
+```yaml
+sources:
+  default: warehouse
+  warehouse: {platform: snowflake, name_prefix: "prod_us.", env: PROD}
+  eu:        {platform: snowflake, name_prefix: "prod_eu.", env: PROD}
+domains:
+  emea: {name: EMEA, path: domains/emea, source: eu}   # this domain's default
+```
+
+A source gives the platform, an optional prefix before the table id, and the env. A domain may name its default
+source. `sync.table_dataset_urn` keeps working: a repo without `sources:` reads it as the `default` source, and
+`ctx upgrade` may rewrite it as one.
+
+### 13.3 Links in the identity map
+
+The identity map (§6.1) gains `links:`, the resolutions that no rule gives:
+
+```yaml
+links:
+  table:sales.order_entry.orders@eu:
+    urn: urn:li:dataset:(urn:li:dataPlatform:snowflake,prod_eu.sales.order_entry.orders,PROD)
+    match: origin | search | manual
+    candidates: []   # filled when ambiguous; a person keeps one and sets match: manual
+```
+
+An entry is keyed by the reference without its `#column`, and with its `@source` when it names one, so the
+same table through two sources has two entries. `origin` is a link recorded when ctx created the page from that entity (`ctx init --from-datahub`, imports, table
+pages made from DataHub). `search` is a link reconcile found by searching. `manual` is a link a person set.
+A reference that a source's rule resolves gets no entry: the rule is already in git and gives the same answer
+every time. Only the exceptions are recorded (`origin`, `search`, `manual`, and ambiguous references with their
+candidates). That keeps the lock small enough to review, and lets a fork with no DataHub access pass `ctx check`.
+
+### 13.4 Resolution
+
+One resolver serves deploy, evals (§5 criteria), semantic models (§4.5), contracts (§4.6) and imports. In order:
+
+1. The reference's `links:` entry. It is used even when DataHub lacks the entity, and reported as `stale`.
+2. The source's rule: the URN its platform's casing rule gives (§7.7, table names), then the name as written.
+   Each is checked to exist.
+3. `ctx reconcile` only: a search for the name, case ignored, on the source's platform and env, matching a
+   dataset whose name is the reference's or ends with it after a prefix (a platform instance or namespace).
+   Copies of one table on other platforms count as one entity, and the source's platform wins; they are linked
+   through the source's platform only, and whether to link each copy waits on how DataHub's sibling view shows
+   documents linked to one of them.
+4. Otherwise `unresolved`, with the reason and up to five candidates.
+
+Deploy runs steps 1–2. It links only what it can verify or what the lock pins, and lists every other reference
+as unresolved, with the `links:` lines to add. It never links a match by name or by column-name inference without
+a lock entry. A match that is ambiguous is reported, never picked. `ctx check` reads only the repo and the lock,
+so it needs no network. A scheduled `ctx reconcile --check` re-verifies each locked URN and proposes a changed
+lock in a pull request when an entity reappears under another name.
+
+When a link is removed or replaced, deploy rewrites the document's related assets, so stale links do not
+remain. When a page's domain stops resolving, deploy reports it rather than leave the old domain in place.
+
+### 13.5 Changes this makes
+
+- **§3 `sync.table_document_urn`** is deprecated: deploy has never used it, and `ctx test` resolves a page's
+  document as deploy does. This corrects §6.2, which lists it as a step: a page's document URN is its
+  identity-map `urn`, else the URN the GitHub documents connector mints. A repo that sets it gets a warning.
+- **§7.7** no longer writes a table link DataHub does not have unless the lock pins it.
+- **Metric URNs** (§7.7) take a namespace from `publish.targets.datahub.metric_namespace`, so two repos with
+  the same domain do not collide: `urn:li:metric:(urn:li:dataPlatform:datahub,<namespace>.<domain>,<name>)`.
+  `ctx init` sets it to the repo's name. A repo without it keeps today's URNs, and `ctx upgrade` never adds it,
+  so a repo that has published metrics keeps them.
+- **A repo with no GitHub remote** (deployed as `local/<folder>`): deploy pins each URN it mints into
+  `pages:` in the identity map and says to commit it, so the documents keep their URNs once the repo reaches
+  GitHub.
