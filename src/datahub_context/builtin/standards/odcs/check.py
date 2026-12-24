@@ -145,7 +145,8 @@ class Odcs(Standard):
                         rule="ODC003",
                     )
                 )
-            cid = str(doc.get("id") or "")
+            # As DataHub's source matches a contract's server mappings: by its id, spaces around it ignored.
+            cid = str(doc.get("id") or "").strip()
             if cid and cid in homes:
                 found.append(
                     Finding(

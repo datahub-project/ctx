@@ -415,7 +415,7 @@ warning.
   `builtin/standards/odcs/schemas/`. A contract without `apiVersion` is checked against v3.2.0 and fails, since
   the schema requires it.
 - Each contract has its own `id` (ODC004): DataHub names each `schema[]` entry's logical dataset
-  `<id>.<schema name>`.
+  `<id>.<schema name>`. Ids that differ only in spaces around them are one id.
 - A YAML file in any other `contracts/` folder, such as a team folder inside a domain that `ctx.yaml` does not
   declare (`domains/ads/teamx/contracts/`), is not read as a contract, so it is reported (ODC005) rather than left
   unchecked and unpublished. Move it to a read folder, declare its folder as a domain, or, if it is not a
@@ -424,15 +424,31 @@ warning.
 ODCS has its own trust and lifecycle fields (`status`); ctx reads the contract as written and adds no frontmatter
 to it.
 
-**Publishing.** `ctx deploy` hands each contract that `ctx check` passes to DataHub's own `odcs` source, which
-builds what DataHub stores for it: per `schema[]` entry, a logical dataset on the `odcs` platform named
-`<id>.<schema name>` with its schema and owners, assertions from `quality`, and a data contract. When the contract's
-`servers[]` name the physical table, the source links that table to the logical dataset (`logicalParent`). A
-contract with an error is not published and is listed as unresolved, with its rule. ODC001 to ODC004 always hold a
+**Publishing.** `ctx deploy` runs DataHub's own `odcs` source (acryl-datahub 1.9.0.5 or later, the `deploy`
+extra) over the contracts that `ctx check` passes, as the deployed commit has them, each under its path in the repo.
+The source builds what DataHub stores for each `schema[]` entry:
+
+- a logical dataset on the `odcs` platform named `<id>.<schema name>` (`,`, `(` and `)` percent-encoded, as DataHub
+  encodes them in every dataset name), with its schema, description, owners and tags. A v3.2 `context` is its AI context, on a DataHub that stores AI context on datasets, and otherwise part of
+  its description;
+- assertions from `quality`, and one pinning the declared columns;
+- a data contract on the logical dataset, with a lifecycle stage from `status` where DataHub has the stage. A
+  `deprecated` or `retired` contract marks its logical dataset deprecated, and a retired one has no data contract.
+
+When the contract's `servers[]` name the physical table, the source links that table to the logical dataset
+(`logicalParent`). That link is all it writes on the table: ctx doesn't bind a contract to its table, so no
+description, term, AI context or data contract from the contract goes onto it. What the source writes from the contract is attributed to it, by its `id` and its path in the
+repo. Glossary terms a contract names, such as a column's `classification`, are referenced and never created. ctx
+writes no glossary term, so a term no contract names any more is never removed.
+
+A contract with an error is not published and is listed as unresolved, with its rule. ODC001 to ODC004 always hold a
 contract back, since DataHub's source would skip it or two contracts would write one dataset. Any other rule holds it
 back only while `rules:` runs it as an error, so a team that ignores ODC006, or makes it a warning, publishes the
-contract with its table under `PROD`. A contract removed from the repo is removed from DataHub on the next deploy,
-as a page is.
+contract with its table under `PROD`. A contract the source skips, or fails on part way, is a failure that names it.
+So is every contract when the installed source is older than 1.9.0.5, and, on a file system that ignores case or how a
+character is encoded (as macOS does), a contract whose path differs from another's only in that. Stale removal is skipped on a failure, so what
+earlier deploys published stays. A contract removed from the repo is removed from DataHub on the next deploy, as a
+page is.
 
 **Environments.** DataHub's source links a contract's table under env `PROD`. A team whose tables are ingested
 under other envs (one DataHub, `DEV` and `PROD` in the dataset URN) maps each `servers[].environment` its contracts
@@ -446,11 +462,13 @@ publish:
 ```
 
 The environment is matched without regard to case, so two keys that differ only in case are DPL002. The env is one
-DataHub has: DPL002 where acryl-datahub is installed (the `deploy` extra); without it, ctx deploy, which needs it,
-refuses the contract. ctx deploy passes, for each contract, each of its servers with a mapped environment to the source as a `server_overrides` entry, so a server
-named the same in two contracts can be `dev` in one and `prod` in the other. DataHub's source links the table of
-one server only, the first whose `type` it maps to a platform, so a contract that lists a dev and a prod server is
-linked to the first only, and ctx checks that server alone. A server whose platform the source cannot know stops
+of DataHub's built-in envs: DPL002 where acryl-datahub is installed (the `deploy` extra), and ctx deploy refuses a
+contract whose server maps to any other. DataHub's source links the table of one server only, the first whose
+`type` it maps to a platform, so a contract that lists a dev and a prod server is linked to the first only, and ctx
+checks that server alone. ctx deploy passes that server's env to the source as a `server_overrides` entry for that
+contract alone (by its `id`, spaces around it ignored, as ODC004 compares ids). So a server named the same in two
+contracts can be `dev` in one and `prod` in the other, and a second server of one contract with the same name
+(ODCS allows it) does not change the linked server's env. A server whose platform the source cannot know stops
 the search, and nothing is linked or checked: a `${VAR}` in its `type`, or an `iceberg` server with a `${VAR}` in its
 `catalogUrl`, or on an AWS Glue catalog, one in its `warehouse` or a `warehouse` other than the account's default
 catalog (a 12-digit account id). With the
@@ -1462,6 +1480,11 @@ value is invalid (DPL002); doctor still checks every privilege, since merges nee
   repo can move between `ctx deploy` and the managed connector without duplicates.
 - Pages removed from the repo are removed from DataHub by the connector's stateful cleanup (pipeline
   `ctx-deploy-<owner>-<repo>`).
+- Glossary terms are named, never written: a page, metric or contract that names a term does not create it, and
+  the stateful cleanup never removes one. Earlier deploys recorded each named term as their own, so the cleanup
+  would have soft-deleted it once nothing named it, a term someone else defined included. None is removed: one the
+  repo still names stays in the cleanup's state, and one it no longer names leaves the state and is listed once
+  under the warning "Glossary terms kept", so it can be removed in DataHub if nothing should name it.
 - `import_mode` is the connector's `document_import_mode`; ctx defaults it to `EXTERNAL` (the connector's
   default is `NATIVE`), which marks the documents as owned by git (§6.3 says what that does and does not lock).
 - **OKF** (on unless the target sets `okf: false`; `ctx init` writes the setting so it is visible). The server must

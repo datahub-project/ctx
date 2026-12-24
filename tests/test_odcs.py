@@ -348,8 +348,14 @@ ORDERS = (
 )
 
 
-def _deploy(tmp_path: Path, contracts: dict[str, str], target: dict | None = None):
-    """ctx deploy's pipeline on a repo of these contracts, into a file: (the source, the MCPs written)."""
+def _deploy(
+    tmp_path: Path,
+    contracts: dict[str, str],
+    target: dict | None = None,
+    uncommitted: dict[str, str] | None = None,
+):
+    """ctx deploy's pipeline on a repo of these contracts, into a file: (the source, the MCPs written). The
+    `uncommitted` files are written to the clone after the commit the deploy publishes."""
     # acryl-datahub is the optional deploy extra.
     from datahub.ingestion.run.pipeline import Pipeline
 
@@ -360,6 +366,8 @@ def _deploy(tmp_path: Path, contracts: dict[str, str], target: dict | None = Non
         (src / path).parent.mkdir(parents=True, exist_ok=True)
         (src / path).write_text(text)
     root = collect.git_repo(src, tmp_path / "repo")
+    for path, text in (uncommitted or {}).items():
+        (root / path).write_text(text)
     repo = Repo(root, ref="HEAD")
     graph = dp.plan(repo, "example-org/analytics", repo.config(), {})
     rec = dp.recipe(
@@ -392,17 +400,22 @@ def test_what_datahubs_odcs_source_leaves_out_is_listed_with_the_contract(tmp_pa
     assert not _failures(source)
 
 
+@pytest.mark.parametrize("written", [0, 1], ids=["before-any", "part-way"])
 def test_a_contract_datahub_fails_on_is_a_failure_and_the_others_publish(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, written
 ):
-    """A failure, so stale removal keeps what an earlier deploy published for it; one contract never stops the rest."""
+    """A failure, so stale removal keeps what an earlier deploy published for it; one contract never stops the rest.
+    Part way through a contract is a failure too: what the source wrote of it is not all of it."""
     odcs_source = pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
     real = odcs_source.ODCSSource._process_document
 
-    def process(self, doc, *, source_uri, source_file):
-        if source_uri == "domains/sales/contracts/orders.yaml":
-            raise RuntimeError("boom")
-        yield from real(self, doc, source_uri=source_uri, source_file=source_file)
+    def process(self, *args, **kwargs):
+        # The source names each file by its path in the repo.
+        failing = kwargs["odcs_file"] == "domains/sales/contracts/orders.yaml"
+        for n, wu in enumerate(real(self, *args, **kwargs)):
+            if failing and n == written:
+                raise RuntimeError("boom")
+            yield wu
 
     monkeypatch.setattr(odcs_source.ODCSSource, "_process_document", process)
     other = ORDERS.replace("id: orders", "id: sales-orders")
@@ -411,12 +424,457 @@ def test_a_contract_datahub_fails_on_is_a_failure_and_the_others_publish(
         {"contracts/orders.yaml": ORDERS, "domains/sales/contracts/orders.yaml": other},
     )
     assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in mcps
-    assert "sales-orders.orders" not in mcps
+    assert ("sales-orders.orders" in mcps) is bool(written)
     assert _failures(source)["Data contract not published"] == [
         "domains/sales/contracts/orders.yaml"
     ]
     # Its warnings are not listed as links left out of a contract that was not published.
     assert "domains/sales/contracts/orders.yaml" not in source.links_not_written
+
+
+def _report(source) -> str:
+    return json.dumps(
+        [
+            [e.title, e.message, list(e.context)]
+            for e in [*source.report.warnings, *source.report.failures]
+        ]
+    )
+
+
+def test_datahubs_source_reads_each_contract_at_the_deployed_commit_by_its_repo_path(
+    tmp_path,
+):
+    """The deploy runs DataHub's source over the contracts as the deployed commit has them, each under its path in
+    the repo: an uncommitted edit is not published, and no path on the machine that ran the deploy reaches DataHub
+    or the report."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    path = "domains/sales/contracts/orders.yaml"
+    source, mcps = _deploy(
+        tmp_path,
+        {path: ORDERS},
+        uncommitted={path: ORDERS.replace("name: orders", "name: changed")},
+    )
+    assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in mcps
+    assert "orders.changed" not in mcps
+    assert "ctx-odcs-" not in mcps
+    assert "ctx-odcs-" not in _report(source)
+    # The source's warning about the file is listed with it.
+    assert any("not a url" in why for why in source.links_not_written[path])
+
+
+def test_a_glossary_term_a_contract_names_is_never_created(tmp_path):
+    """A contract names glossary terms (a column's classification) and defines none. No key aspect goes out for
+    one, so DataHub does not create the term and ctx's stale removal never soft-deletes a term once no contract
+    names it."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    classified = ORDERS.replace(
+        "        logicalType: string\n",
+        "        logicalType: string\n        classification: restricted\n",
+    )
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": classified})
+    assert not _failures(source)
+    assert "urn:li:glossaryTerm:classification-restricted" in mcps
+    assert [
+        m["entityUrn"]
+        for m in json.loads(mcps)
+        if m.get("aspectName") == "glossaryTermKey"
+    ] == []
+
+
+def _classified(columns: int = 1) -> str:
+    """ORDERS with this many columns, each classified `restricted` (a glossary term the contract names)."""
+    props = "".join(
+        f"      - name: c{n}\n        logicalType: string\n        classification: restricted{n}\n"
+        for n in range(columns)
+    )
+    return CONTRACT + "schema:\n  - name: orders\n    properties:\n" + props
+
+
+class _Stateful:
+    """A repo deployed again and again, with stale removal on, its checkpoint in a file."""
+
+    def __init__(self, tmp_path: Path, files: dict[str, str]):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "ctx.yaml").write_text("profile:\n  okf: '0.2'\n  odcs: 3.1.0\n")
+        (src / "guide.md").write_text("# Guide\n\nKept, so the repo is never empty.\n")
+        for path, text in files.items():
+            (src / path).parent.mkdir(parents=True, exist_ok=True)
+            (src / path).write_text(text)
+        self.tmp = tmp_path
+        self.root = collect.git_repo(src, tmp_path / "repo")
+
+    def commit(self, files: dict[str, str | None]) -> None:
+        import subprocess
+
+        for path, text in files.items():
+            if text is None:
+                (self.root / path).unlink()
+            else:
+                (self.root / path).write_text(text)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run([*git, "add", "-A"], cwd=self.root, check=True)
+        subprocess.run([*git, "commit", "-qm", "change"], cwd=self.root, check=True)
+
+    def deploy(self, run: str, earlier_ctx: bool = False):
+        """(the source, the URNs soft-deleted). `earlier_ctx` deploys as ctx did before it dropped the glossary
+        term key aspects the framework adds."""
+        import types
+
+        from datahub.ingestion.run.pipeline import Pipeline
+
+        repo = Repo(self.root, ref="HEAD")
+        out = self.tmp / f"{run}.json"
+        rec = dp.recipe(
+            repo_path=self.root,
+            prefix="",
+            owner_repo="example-org/analytics",
+            branch="main",
+            ref="HEAD",
+            target={},
+            sink={"type": "file", "config": {"filename": str(out)}},
+            graph=dp.plan(repo, "example-org/analytics", repo.config(), {}),
+        )
+        rec["source"]["config"]["stateful_ingestion"] = {
+            "enabled": True,
+            "state_provider": {
+                "type": "file",
+                "config": {"filename": str(self.tmp / "state.json")},
+            },
+        }
+        pipeline = Pipeline.create(rec)
+        source = pipeline.source
+        if earlier_ctx:
+            source.get_workunit_processors = types.MethodType(
+                lambda self: super(type(self), self).get_workunit_processors(), source
+            )
+        pipeline.run()
+        removed = [
+            m["entityUrn"]
+            for m in json.loads(out.read_text())
+            if m.get("aspectName") == "status" and m["aspect"]["json"]["removed"]
+        ]
+        return source, removed
+
+
+def test_a_glossary_term_an_earlier_deploy_recorded_is_kept_and_listed(tmp_path):
+    """Earlier deploys recorded each term a contract, page or metric named as their own, so stale removal would
+    soft-delete it on the first deploy that no longer records it, a term someone else defined included. It is kept
+    and listed instead; what ctx does own, a removed contract's dataset, is still removed."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    repo.deploy("first", earlier_ctx=True)
+    repo.commit({"contracts/orders.yaml": None})
+    source, removed = repo.deploy("second")
+    assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in removed
+    assert "urn:li:glossaryTerm:classification-restricted0" not in removed
+    kept = {w.title: list(w.context) for w in source.report.warnings}
+    assert kept["Glossary terms kept"] == [
+        "urn:li:glossaryTerm:classification-restricted0"
+    ]
+
+
+def test_terms_an_earlier_deploy_recorded_and_still_named_do_not_trip_the_fail_safe(
+    tmp_path,
+):
+    """A term still named stays in the state: were it left out, stale removal would count every recorded term as
+    changed, and past its fail-safe threshold fail this deploy and every one after it."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified(30)})
+    repo.deploy("first", earlier_ctx=True)
+    for run in ("second", "third"):
+        source, removed = repo.deploy(run)
+        assert not source.report.failures, run
+        assert removed == [], run
+        assert "Glossary terms kept" not in {w.title for w in source.report.warnings}
+
+
+def test_a_data_contract_the_source_keeps_is_kept_by_ctxs_stale_removal(
+    tmp_path, monkeypatch
+):
+    """The source keeps an earlier run's entity it cannot decide about by adding it to its stale-removal state: a
+    retired contract's data contract, when DataHub's lifecycle stages cannot be read. Its own removal is off, so the
+    keep reaches ctx's state, and ctx does not remove what the source's report says is kept."""
+    odcs_source = pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    from datahub.metadata.schema_classes import StatusClass
+
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    _, removed = repo.deploy("first")
+    assert removed == []
+
+    def stages_unknown(self):
+        self.report.warning(
+            title="Could not read DataHub's lifecycle stages",
+            message="retired contracts' data contracts are kept",
+        )
+        return None
+
+    # DataHub has the contract, live, and cannot list its lifecycle stages.
+    monkeypatch.setattr(
+        odcs_source.ODCSSource,
+        "_stored_data_contracts",
+        lambda self, urns: {u: StatusClass(removed=False) for u in urns},
+    )
+    monkeypatch.setattr(
+        odcs_source.ODCSSource, "_usable_contract_stages", stages_unknown
+    )
+    repo.commit(
+        {
+            "contracts/orders.yaml": _classified().replace(
+                "status: active", "status: retired"
+            )
+        }
+    )
+    source, removed = repo.deploy("second")
+    assert not [u for u in removed if u.startswith("urn:li:dataContract:")]
+    assert "Could not read DataHub's lifecycle stages" in {
+        w.title for w in source.report.warnings
+    }
+
+
+@pytest.mark.parametrize("schema", ["orders (v2)", "orders,eu", "plain"])
+def test_a_schema_name_datahub_encodes_is_published_under_the_urn_datahub_gives_it(
+    tmp_path, schema
+):
+    """DataHub percent-encodes `,`, `(` and `)` in a dataset's name. ctx names the logical dataset as it does, so a
+    published contract is not reported as unpublished (which would also stop stale removal for the whole repo)."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    from datahub_context.builtin.standards.odcs import nodes
+
+    source, mcps = _deploy(
+        tmp_path,
+        {"contracts/orders.yaml": ORDERS.replace("name: orders", f"name: {schema}")},
+    )
+    assert not _failures(source)
+    assert nodes.dataset_urn("orders", schema) in {
+        m["entityUrn"] for m in json.loads(mcps)
+    }
+
+
+def test_ctx_encodes_a_dataset_name_as_datahub_does():
+    pytest.importorskip("datahub.emitter.mce_builder")
+    from datahub.emitter.mce_builder import make_dataset_urn_with_platform_instance
+    from datahub.utilities.urn_encoder import RESERVED_CHARS
+
+    from datahub_context.builtin.standards.odcs import nodes
+
+    assert set(nodes.URN_RESERVED) == RESERVED_CHARS
+    for name in ["a (b)", "a,b", "x\u241fy", "plain", "100%"]:
+        assert nodes.dataset_urn("c", name) == make_dataset_urn_with_platform_instance(
+            "odcs", f"c.{name}", None, "PROD"
+        )
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("contracts/orders.yaml", "contracts/Orders.yaml"),
+        # é as one character, then as e and a combining accent: macOS holds the two as one file.
+        pytest.param(
+            "contracts/caf\u00e9.yaml",
+            "contracts/cafe\u0301.yaml",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="ctx lists a repo's files with `git ls-tree` without -z, so git quotes a path with a "
+                "non-ASCII character and no such contract is read",
+            ),
+        ),
+    ],
+    ids=["case", "unicode-normalization"],
+)
+def test_two_contract_paths_a_file_system_may_hold_as_one_file(tmp_path, first, second):
+    """Both publish where the file system tells them apart; where it does not, the second is a failure naming the
+    first, rather than one contract published under the other's path. The deploy reads contracts from git, so the
+    repo holds both paths on any file system."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    import subprocess
+
+    repo = _Stateful(tmp_path, {first: ORDERS})
+    other = ORDERS.replace("id: orders", "id: sales")
+    # Without precomposeunicode off, git on macOS would store the second path as the first.
+    git = [
+        "git",
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "core.precomposeunicode=false",
+    ]
+    blob = subprocess.run(
+        [*git, "hash-object", "-w", "--stdin"],
+        cwd=repo.root,
+        input=other,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(
+        [*git, "update-index", "--add", "--cacheinfo", f"100644,{blob},{second}"],
+        cwd=repo.root,
+        check=True,
+    )
+    subprocess.run([*git, "commit", "-qm", "both"], cwd=repo.root, check=True)
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    (probe / Path(first).name).write_text("")
+    one_file = (probe / Path(second).name).exists()
+    source, mcps = _deploy_ref(repo.root, tmp_path / "out.json")
+    published = {m["entityUrn"] for m in json.loads(mcps)}
+    if one_file:
+        failed = _failures(source)["Data contract not published"]
+        (path,) = failed
+        why = next(f.message for f in source.report.failures if path in f.context)
+        assert "only in case or in how its characters are encoded" in why
+        assert len({nodes_urn("orders"), nodes_urn("sales")} & published) == 1
+    else:
+        assert not _failures(source)
+        assert {nodes_urn("orders"), nodes_urn("sales")} <= published
+
+
+def nodes_urn(contract_id: str) -> str:
+    return f"urn:li:dataset:(urn:li:dataPlatform:odcs,{contract_id}.orders,PROD)"
+
+
+def _deploy_ref(root: Path, out: Path):
+    """ctx deploy's pipeline on this git repo at HEAD, into a file: (the source, the MCPs written)."""
+    from datahub.ingestion.run.pipeline import Pipeline
+
+    repo = Repo(root, ref="HEAD")
+    rec = dp.recipe(
+        repo_path=root,
+        prefix="",
+        owner_repo="example-org/analytics",
+        branch="main",
+        ref="HEAD",
+        target={},
+        sink={"type": "file", "config": {"filename": str(out)}},
+        graph=dp.plan(repo, "example-org/analytics", repo.config(), {}),
+    )
+    rec["source"]["config"]["stateful_ingestion"] = {"enabled": False}
+    pipeline = Pipeline.create(rec)
+    pipeline.run()
+    return pipeline.source, out.read_text()
+
+
+def test_what_the_source_reports_as_info_reaches_the_deploy_report(tmp_path):
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    source, _ = _deploy(tmp_path, {"contracts/orders.yaml": ORDERS})
+    assert "ODCS resolved no physical bindings" in {
+        i.title for i in source.report.infos
+    }
+
+
+def test_a_source_that_cannot_start_is_one_failure(tmp_path, monkeypatch):
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+
+    def refuse(**_):
+        raise ValueError("bad config")
+
+    monkeypatch.setattr(config, "ODCSSourceConfig", refuse)
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": ORDERS})
+    (failure,) = [
+        f for f in source.report.failures if f.title == "Data contracts not published"
+    ]
+    assert "bad config" in failure.message
+    assert list(failure.context) == ["contracts/orders.yaml"]
+    assert "urn:li:dataPlatform:odcs" not in mcps
+
+
+def test_a_source_that_cannot_start_still_says_why_ctx_held_a_contract_back(
+    tmp_path, monkeypatch
+):
+    """ctx refuses some contracts before the source runs (here an env DataHub doesn't have). Those reasons are
+    reported even when the source then fails to start."""
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+
+    def refuse(**_):
+        raise ValueError("bad config")
+
+    monkeypatch.setattr(config, "ODCSSourceConfig", refuse)
+    source, _ = _deploy(
+        tmp_path,
+        {
+            "contracts/orders.yaml": _on_glue(ORDERS, ("glue", "dev", "sales_dev")),
+            "contracts/sales.yaml": ORDERS.replace("id: orders", "id: sales"),
+        },
+        {"contract_envs": {"dev": "DEVELOPMENT"}},
+    )
+    failures = _failures(source)
+    assert failures["Data contract not published"] == ["contracts/orders.yaml"]
+    why = next(
+        f.message
+        for f in source.report.failures
+        if f.title == "Data contract not published"
+    )
+    assert "not an env DataHub has" in why
+    assert "Data contracts not published" in failures
+
+
+def test_the_sources_advice_to_turn_on_its_own_state_is_not_passed_on(
+    tmp_path, monkeypatch
+):
+    """With its own stateful ingestion off, the source advises turning it on whenever it writes AI context. ctx
+    keeps that state off and the source writes nothing that needs it, so the advice is not in the deploy report."""
+    odcs_source = pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    from datahub_context import deploy as dp_module
+
+    monkeypatch.setattr(
+        odcs_source.ODCSSource, "_server_has_dataset_ai_context", lambda self: True
+    )
+    seen: list[str] = []
+    original = odcs_source.ODCSSource._remove_dropped_terms
+
+    def remove_dropped_terms(self):
+        yield from original(self)
+        seen.extend(i.title for i in self.report.infos)
+
+    monkeypatch.setattr(
+        odcs_source.ODCSSource, "_remove_dropped_terms", remove_dropped_terms
+    )
+    contract = ORDERS.replace("apiVersion: v3.1.0", "apiVersion: v3.2.0") + (
+        "    context:\n      instructions: Count only paid orders.\n"
+    )
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": contract})
+    assert not _failures(source)
+    assert any(m["aspectName"] == "aiContext" for m in json.loads(mcps))
+    (advice,) = dp_module.ODCS_SOURCE_STATE_ADVICE
+    # The source gives the advice, under the title ctx leaves out.
+    assert advice in seen
+    assert advice not in {i.title for i in source.report.infos}
+
+
+def test_the_source_writes_nothing_outside_its_logical_datasets_that_only_its_own_state_removes():
+    """What ctx leaves out of the report, and SPEC §4.6, rest on this: nothing of a contract on its table but the
+    logicalParent link, and no retention terms."""
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+    got = dp.odcs_source(
+        lambda cfg, ctx: cfg, config.ODCSSourceConfig, "/nowhere", None
+    )
+    assert got.bind_to_physical_dataset is False
+    assert got.emit_physical_data_contract is False
+    assert not got.retention_glossary_terms
+
+
+def test_an_odcs_source_too_old_to_map_servers_per_contract_publishes_no_contract(
+    tmp_path, monkeypatch
+):
+    """An older source has one env per server name across contracts: one failure names the release ctx needs, and
+    stale removal (skipped on a failure) keeps what earlier deploys published."""
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+
+    class OldServerMapping:
+        model_fields = {"server": None, "env": None}
+
+    monkeypatch.setattr(config, "ServerMapping", OldServerMapping)
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": ORDERS})
+    (failure,) = source.report.failures
+    assert (failure.title, list(failure.context)) == (
+        "Data contracts not published",
+        ["contracts/orders.yaml"],
+    )
+    assert f"acryl-datahub {dp.ODCS_SOURCE_VERSION} or later" in failure.message
+    assert "urn:li:dataPlatform:odcs" not in mcps
 
 
 def test_without_datahubs_odcs_source_the_deploy_fails_rather_than_remove_contracts(
@@ -710,6 +1168,25 @@ def test_an_env_datahub_does_not_have_fails_the_contract_at_deploy(tmp_path):
     assert _failures(source)["Data contract not published"] == ["contracts/orders.yaml"]
 
 
+def test_servers_that_share_a_name_link_the_table_under_the_linked_servers_env(
+    tmp_path,
+):
+    """ODCS lets two servers of one contract share a name. Only the server DataHub links gets an env, so the Kafka
+    server's prod does not move the dev Glue table it shares a name with under PROD."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    kafka = "  - server: main\n    type: kafka\n    environment: prod\n    host: kafka.example.com\n"
+    contract = _first(kafka, _on_glue(ORDERS, ("main", "dev", "sales_dev")))
+    source, mcps = _deploy(
+        tmp_path,
+        {"contracts/orders.yaml": contract},
+        {"contract_envs": {"dev": "DEV", "prod": "PROD"}},
+    )
+    assert not _failures(source)
+    assert _linked(mcps) == [
+        "urn:li:dataset:(urn:li:dataPlatform:glue,sales_dev.orders,DEV)"
+    ]
+
+
 def test_the_contracts_source_runs_beside_the_pipelines_checkpoint():
     """A deploy to a DataHub (not a file) has a graph and a pipeline name, so DataHub's odcs source would turn on
     its own stateful ingestion and register a second checkpointer, which fails the whole deploy."""
@@ -732,6 +1209,8 @@ def test_the_contracts_source_runs_beside_the_pipelines_checkpoint():
     ctx.register_checkpointer(DatahubIngestionCheckpointingProvider.create({}, ctx))
     source = dp.odcs_source(ODCSSource, ODCSSourceConfig, ".", ctx)
     assert getattr(source, "ingestion_checkpointing_state_provider", None) is None
+    # It shares the pipeline's DataHub connection, for its table, owner, term and data product lookups.
+    assert source.ctx.graph is ctx.graph
 
 
 def test_ctx_checks_summary_counts_the_contracts_it_read(tmp_path):
@@ -844,6 +1323,18 @@ def test_an_ignored_schema_error_still_holds_a_contract_back(tmp_path):
         [],
         ["contract in contracts/orders.yaml (ctx check: ODC003)"],
     )
+
+
+def test_contract_ids_that_differ_only_in_the_spaces_around_them_are_one_id(tmp_path):
+    """DataHub's source matches a contract's server mappings by its id with the spaces around it ignored, so two
+    such contracts would share their mappings."""
+    _repo(tmp_path, "  odcs: 3.1.0\n")
+    (tmp_path / "contracts" / "orders.yaml").write_text(CONTRACT)
+    (tmp_path / "contracts" / "spaced.yaml").write_text(
+        CONTRACT.replace("id: orders", 'id: " orders "')
+    )
+    found = [f for f in standard.findings(Repo(tmp_path)) if f.rule == "ODC004"]
+    assert [f.path for f in found] == ["contracts/spaced.yaml"]
 
 
 def test_a_domain_whose_folder_is_named_contracts_is_read_under_it():

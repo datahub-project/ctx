@@ -24,4 +24,4 @@ License: Apache 2.0 - http://www.apache.org/licenses/LICENSE-2.0
 The JSON Schema files in
 src/datahub_context/builtin/standards/odcs/schemas/
 are unmodified copies of the upstream v3.0.2, v3.1.0 and v3.2.0 schemas, as DataHub's odcs
-ingestion source ships them (acryl-datahub 1.9.0.1rc2).
+ingestion source ships them (acryl-datahub 1.9.0.5).

@@ -21,11 +21,15 @@ PLATFORM = "odcs"
 ALWAYS_HELD = frozenset({"ODC001", "ODC002", "ODC003", "ODC004"})
 
 
+# The characters DataHub percent-encodes in a dataset's name (its `UrnEncoder.RESERVED_CHARS`); a test keeps the
+# two equal.
+URN_RESERVED = {",": "%2C", "(": "%28", ")": "%29", "\u241f": "%E2%90%9F"}
+
+
 def dataset_urn(contract_id: str, schema: str) -> str:
     """As DataHub's `odcs` source names it with its default template and env."""
-    return (
-        f"urn:li:dataset:(urn:li:dataPlatform:{PLATFORM},{contract_id}.{schema},PROD)"
-    )
+    name = "".join(URN_RESERVED.get(c, c) for c in f"{contract_id}.{schema}")
+    return f"urn:li:dataset:(urn:li:dataPlatform:{PLATFORM},{name},PROD)"
 
 
 def nodes(

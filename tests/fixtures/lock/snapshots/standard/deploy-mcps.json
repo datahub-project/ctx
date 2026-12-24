@@ -2822,17 +2822,6 @@
   {
     "aspect": {
       "json": {
-        "name": "engagement.active_user"
-      }
-    },
-    "aspectName": "glossaryTermKey",
-    "changeType": "UPSERT",
-    "entityType": "glossaryTerm",
-    "entityUrn": "urn:li:glossaryTerm:engagement.active_user"
-  },
-  {
-    "aspect": {
-      "json": {
         "synonyms": [
           "MAU"
         ]
@@ -2917,12 +2906,19 @@
   {
     "aspect": {
       "json": {
-        "derivedFrom": [],
-        "relatedMetrics": []
+        "arrayPrimaryKeys": {
+          "derivedFrom": [
+            "destinationUrn"
+          ],
+          "relatedMetrics": [
+            "destinationUrn"
+          ]
+        },
+        "patch": []
       }
     },
     "aspectName": "metricRelationships",
-    "changeType": "UPSERT",
+    "changeType": "PATCH",
     "entityType": "metric",
     "entityUrn": "urn:li:metric:(urn:li:dataPlatform:datahub,engagement,mau)"
   },
@@ -3057,12 +3053,19 @@
   {
     "aspect": {
       "json": {
-        "derivedFrom": [],
-        "relatedMetrics": []
+        "arrayPrimaryKeys": {
+          "derivedFrom": [
+            "destinationUrn"
+          ],
+          "relatedMetrics": [
+            "destinationUrn"
+          ]
+        },
+        "patch": []
       }
     },
     "aspectName": "metricRelationships",
-    "changeType": "UPSERT",
+    "changeType": "PATCH",
     "entityType": "metric",
     "entityUrn": "urn:li:metric:(urn:li:dataPlatform:datahub,engagement,weekly_active_users)"
   },
@@ -3167,12 +3170,19 @@
   {
     "aspect": {
       "json": {
-        "derivedFrom": [],
-        "relatedMetrics": []
+        "arrayPrimaryKeys": {
+          "derivedFrom": [
+            "destinationUrn"
+          ],
+          "relatedMetrics": [
+            "destinationUrn"
+          ]
+        },
+        "patch": []
       }
     },
     "aspectName": "metricRelationships",
-    "changeType": "UPSERT",
+    "changeType": "PATCH",
     "entityType": "metric",
     "entityUrn": "urn:li:metric:(urn:li:dataPlatform:datahub,sales,arr)"
   },

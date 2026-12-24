@@ -85,7 +85,7 @@ _GLUE_ENDPOINT_HOST = re.compile(r"^glue(-fips)?\.[a-z0-9-]+\.amazonaws\.com(\.c
 _AWS_ACCOUNT_ID = re.compile(r"^\d{12}$")
 
 
-def _server_text(server: dict[str, Any], key: str) -> str:
+def server_text(server: dict[str, Any], key: str) -> str:
     """A server field as the source reads it: YAML reads an unquoted account id as a number, which it takes as text."""
     value = server.get(key)
     return (
@@ -110,12 +110,12 @@ def _refused(server: dict[str, Any], kind: str) -> bool:
         return True
     if kind != "iceberg":
         return False
-    catalog_url = _server_text(server, "catalogUrl")
+    catalog_url = server_text(server, "catalogUrl")
     if "${" in catalog_url:
         return True
     if not _GLUE_ENDPOINT_HOST.match(_url_host(catalog_url)):
         return False
-    warehouse = _server_text(server, "warehouse").strip()
+    warehouse = server_text(server, "warehouse").strip()
     return "${" in warehouse or bool(warehouse and not _AWS_ACCOUNT_ID.match(warehouse))
 
 
@@ -126,7 +126,7 @@ def linked_server(doc: dict[str, Any]) -> dict[str, Any] | None:
     for server in listed if isinstance(listed, list) else []:
         if not isinstance(server, dict):
             continue
-        kind = _server_text(server, "type").strip().lower()
+        kind = server_text(server, "type").strip().lower()
         if _refused(server, kind):
             return None
         if kind in SERVER_TYPES:
