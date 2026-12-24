@@ -31,7 +31,7 @@ evals = ["sqlglot>=25"]
 rdf = ["rdflib>=7"]
 # Publish pages with DataHub's GitHub documents source, read from the local clone, and ODCS contracts with its
 # odcs source (`ctx deploy`).
-deploy = ["acryl-datahub[odcs]==1.9.0.1rc2"]
+deploy = ["acryl-datahub[odcs]==1.9.0.5"]
 
 [project.scripts]
 ctx = "datahub_context.cli:main"

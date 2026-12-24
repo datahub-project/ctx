@@ -30,7 +30,9 @@ import json
 import posixpath
 import re
 import subprocess
+import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -47,6 +49,7 @@ from datahub_context import (
     starters,
 )
 from datahub_context import lifecycle as lc
+from datahub_context.builtin.standards.odcs import model as odcs_model
 from datahub_context.builtin.standards.okf.nodes import DOC_REFS
 from datahub_context.builtin.standards.ossie import model as ossie
 from datahub_context.identity import file_urn, unparseable_urn
@@ -65,6 +68,8 @@ MAX_PROPERTY_CHARS = 4000
 # The title and text ctx published, hashed; DataHub's copy differing from it means someone edited the page there.
 PUBLISHED_HASH_KEY = "ctx_published_hash"
 METRIC_PLATFORM = "datahub"
+# The first acryl-datahub whose `odcs` source ctx deploy runs: its server mappings can name one contract.
+ODCS_SOURCE_VERSION = "1.9.0.5"
 # How plan's `unresolved` marks an asset URN DataHub cannot parse.
 UNREADABLE_URN = "not a URN DataHub can read"
 # What a document may name in relatedAssets (DocumentInfo's relationship); a Metric or Semantic Model is not one of
@@ -1610,6 +1615,13 @@ def _source_class() -> Any:
     from datahub.ingestion.source.github_documents.github_documents_source import (
         GitHubDocumentsSource,
     )
+    from datahub.ingestion.source.state.entity_removal_state import (
+        GenericCheckpointState,
+    )
+    from datahub.ingestion.workunit_processors import (
+        AutoMaterializeReferencedTagsTermsProcessor,
+    )
+    from datahub.metadata.schema_classes import GlossaryTermKeyClass
 
     class LocalGitHubDocumentsConfig(GitHubDocumentsSourceConfig):
         local_path: str
@@ -1632,6 +1644,39 @@ def _source_class() -> Any:
             # The connector's client calls, answered from git.
             config: Any = self.config
             return LocalGitClient(config.local_path, config.ref, config.context_prefix)
+
+        def get_workunit_processors(self) -> list[Any]:
+            # Right after the framework adds a key aspect for each glossary term a workunit names, and before stale
+            # removal, which always comes later (`_terms_named`).
+            processors: list[Any] = super().get_workunit_processors()
+            after = next(
+                (
+                    i + 1
+                    for i, p in enumerate(processors)
+                    if isinstance(
+                        getattr(p, "__self__", None),
+                        AutoMaterializeReferencedTagsTermsProcessor,
+                    )
+                ),
+                0,
+            )
+            return [*processors[:after], self._terms_named, *processors[after:]]
+
+        def _terms_named(self, stream: Iterable[Any]) -> Iterable[Any]:
+            """ctx names glossary terms and writes none (SPEC §7.7). The key aspect the framework adds for each term
+            a workunit names would create the term and put it in this run's state, for stale removal to soft-delete
+            once nothing names it, a term someone else defined included. So no key goes through, as DataHub's
+            `odcs` source drops them from its own run; at the end of the stream, before stale removal, the terms
+            earlier deploys recorded are kept (`_keep_glossary_terms`)."""
+            named: set[str] = set()
+            for wu in stream:
+                if isinstance(
+                    getattr(wu.metadata, "aspect", None), GlossaryTermKeyClass
+                ):
+                    named.add(wu.get_urn())
+                    continue
+                yield wu
+            self._keep_glossary_terms(named)
 
         def __init__(self, config: Any, ctx: Any):
             super().__init__(config, ctx)
@@ -2228,22 +2273,61 @@ def _source_class() -> Any:
             # after the pipeline (Certifications.write): DataHub rejects a whole batch over one refused write.
             self._certs.plan(self.graph, self._last_change, self._last_metric_change)
 
+        def _keep_glossary_terms(self, named: set[str]) -> None:
+            """Earlier deploys recorded each glossary term a page, metric or contract named as their own, and stale
+            removal would soft-delete those this run no longer records: all of them, since `_terms_named` records
+            none. None is removed. A term this run still names stays in the state, so the fail-safe threshold sees
+            no change; one it no longer names leaves the state, and is listed so it can be removed in DataHub if
+            nothing should name it."""
+            handler = self.stale_entity_removal_handler
+            try:
+                last = self.state_provider.get_last_checkpoint(
+                    handler.job_id, GenericCheckpointState
+                )
+            except Exception as e:  # noqa: BLE001 - a failure skips stale removal, so nothing is removed
+                self.report.failure(
+                    title="Glossary terms not checked",
+                    message="ctx deploy could not read what its last deploy recorded, so this run removes nothing",
+                    context=f"{type(e).__name__}: {e}",
+                )
+                return
+            terms = sorted(
+                u
+                for u in (last.state.urns if last is not None else [])
+                if u.startswith("urn:li:glossaryTerm:")
+            )
+            unnamed = []
+            for urn in terms:
+                handler.add_urn_to_skip(urn)
+                if urn in named:
+                    handler.add_entity_to_state("glossaryTerm", urn)
+                else:
+                    unnamed.append(urn)
+            if unnamed:
+                self.report.warning(
+                    title="Glossary terms kept",
+                    message="An earlier ctx deploy recorded these glossary terms as its own, and nothing in the repo "
+                    "names them now. ctx names glossary terms and writes none, so it does not remove them; remove "
+                    "one in DataHub if nothing should name it",
+                    context=", ".join(unnamed),
+                )
+
         def _contract_workunits(self) -> Any:
-            """Each contract the plan lists, as DataHub's `odcs` source builds it from the file at the deployed
-            commit: the logical datasets, their schemas and assertions, and the data contract. What the source
-            reports (a value it could not map, an owner it could not resolve) is reported here."""
+            """Each contract the plan lists, through DataHub's `odcs` source's own loop, as the files are at the
+            deployed commit: the logical datasets, their schemas and assertions, the data contracts, then the
+            source's end-of-run steps. What the source reports (a value it could not map, an owner it could not
+            resolve) is reported here, and a contract it published nothing for is a failure."""
             contracts = self.graph.get("contracts") or []
             if not contracts:
                 return
+            paths = [c["path"] for c in contracts]
             try:
+                from datahub.emitter.mce_builder import ALL_ENV_TYPES
                 from datahub.ingestion.source.odcs.odcs_config import (
                     ODCSSourceConfig,
                     ServerMapping,
                 )
-                from datahub.ingestion.source.odcs.odcs_source import (
-                    ODCSSource,
-                    _load_contract_yaml,
-                )
+                from datahub.ingestion.source.odcs.odcs_source import ODCSSource
             except ImportError as missing:
                 # A failure, not a warning: stale removal skips a run with failures, so what an earlier deploy
                 # published stays.
@@ -2253,68 +2337,136 @@ def _source_class() -> Any:
                     context=str(missing),
                 )
                 return
-            odcs = odcs_source(
-                ODCSSource,
-                ODCSSourceConfig,
-                self.config.local_path,  # type: ignore[attr-defined]
-                self.ctx,
-            )
+            if "contract" not in ServerMapping.model_fields:
+                # An older source scopes no server mapping to one contract, so a server name that is dev in one
+                # contract and prod in another would get one env.
+                self.report.failure(
+                    title="Data contracts not published",
+                    message=f"DataHub's odcs source is older than ctx deploy needs: install acryl-datahub "
+                    f"{ODCS_SOURCE_VERSION} or later (datahub-context[deploy])",
+                    context=", ".join(paths),
+                )
+                return
             ref = self.config.ref  # type: ignore[attr-defined]
             envs = self.config.contract_envs  # type: ignore[attr-defined]
             # contract -> why DataHub has nothing new from it this run
             skipped: dict[str, str] = {}
-            for c in contracts:
-                path = c["path"]
-                text = self.client.show(ref, path)  # type: ignore[attr-defined]
-                doc = _load_contract_yaml(text) if text is not None else None
-                if not isinstance(doc, dict):
-                    skipped[path] = f"not a contract at {ref}"
-                    continue
-                emitted = 0
+            overrides: list[tuple[str, str, str]] = []
+            with tempfile.TemporaryDirectory(prefix="ctx-odcs-") as tmp:
+                # Each contract at its repo path under one root, so the source records the path people know.
+                root = Path(tmp).resolve()
+                local = str(root) + "/"
+
+                def in_repo(text: str) -> str:
+                    # The source names a file by where it read it: here, under the temporary root.
+                    return text.replace(local, "")
+
+                folded: dict[str, str] = {}
+                for path in paths:
+                    text = self.client.show(ref, path)  # type: ignore[attr-defined]
+                    try:
+                        doc = odcs_model.load(text) if text is not None else None
+                    except yaml.YAMLError:
+                        doc = None
+                    file = (root / path).resolve()
+                    if not isinstance(doc, dict) or not file.is_relative_to(root):
+                        skipped[path] = f"not a contract at {ref}"
+                        continue
+                    # A file system that ignores case, or how a character is encoded (macOS), holds two paths
+                    # that differ only in that as one file.
+                    key = unicodedata.normalize("NFC", path).casefold()
+                    if file.exists():
+                        other = folded.get(key, "another contract's path")
+                        skipped[path] = (
+                            f"its path differs from {other} only in case or in how its characters are encoded, "
+                            "which this file system does not tell apart; rename one"
+                        )
+                        continue
+                    folded[key] = path
+                    found = contract_envs.override(doc, envs) if envs else None
+                    if found and found[2] not in ALL_ENV_TYPES:
+                        # The source takes a custom env DataHub may not have; ctx check reports this one (DPL002),
+                        # so the contract is held back rather than linked to a table under an env nobody set up.
+                        skipped[path] = (
+                            f"server {found[1]}: contract_envs maps it to {found[2]}, which is not an env "
+                            "DataHub has"
+                        )
+                        continue
+                    if found:
+                        overrides.append(found)
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(str(text), encoding="utf-8")
+                written: set[str] = set()
+                odcs: Any = None
                 try:
-                    if envs is not None:
-                        # Per contract: the same server name can be dev in one contract and prod in another. The
-                        # source reads the setting each time it binds a contract's table.
-                        odcs.config.server_overrides = [
-                            ServerMapping(server=server, env=env)
-                            for server, env in contract_envs.overrides(doc, envs)
-                        ]
-                    for wu in odcs._process_document(
-                        doc, source_uri=path, source_file=posixpath.basename(path)
-                    ):
-                        emitted += 1
+                    odcs = odcs_source(
+                        ODCSSource,
+                        ODCSSourceConfig,
+                        str(root),
+                        self.ctx,
+                        [
+                            ServerMapping(contract=contract_id, server=server, env=env)
+                            for contract_id, server, env in overrides
+                        ],
+                    )
+                    # The source keeps an earlier run's entity it cannot decide about (a retired contract's data
+                    # contract when DataHub's lifecycle stages cannot be read) by adding it to its stale-removal
+                    # state. Its own removal is off, so it adds to ctx's, which holds this deploy's state.
+                    odcs.stale_entity_removal_handler = (
+                        self.stale_entity_removal_handler
+                    )
+                    for wu in odcs.get_workunits_internal():
+                        written.add(wu.get_urn())
                         yield wu
-                except Exception as e:  # noqa: BLE001 - as DataHub's own loop: one contract never stops the rest
-                    skipped[path] = (
-                        f"DataHub's odcs source failed on it: {type(e).__name__}: {e}"
+                except Exception as e:  # noqa: BLE001 - a failure keeps what earlier deploys published
+                    self.report.failure(
+                        title="Data contracts not published",
+                        message=f"DataHub's odcs source failed: {type(e).__name__}: {in_repo(str(e))}",
+                        context=", ".join(paths),
                     )
-                    continue
-                if not emitted:
-                    skipped[path] = (
-                        "DataHub's odcs source skipped it (its warnings say why)"
+                # A file the source could not read, or failed on part way: what it wrote of it is not all of it.
+                for failed in odcs.report.files_skipped if odcs is not None else ():
+                    skipped.setdefault(
+                        in_repo(failed),
+                        "DataHub's odcs source skipped it (its warnings say why)",
                     )
-            yield from odcs._emit_data_product_output_ports()
+            if odcs is not None:
+                for c in contracts:
+                    if c["path"] not in skipped and not written.intersection(
+                        c["datasets"]
+                    ):
+                        skipped[c["path"]] = (
+                            "DataHub's odcs source skipped it (its warnings say why)"
+                        )
             for path, why in skipped.items():
                 # A failure: stale removal then keeps what an earlier deploy published for the contract.
                 self.report.failure(
                     title="Data contract not published", message=why, context=path
                 )
-            longest_first = sorted(
-                (c["path"] for c in contracts), key=len, reverse=True
-            )
+            if odcs is None:
+                # The source never started: the failure above names every contract.
+                return
+            longest_first = sorted(paths, key=len, reverse=True)
             for level, entries in (
+                # What the source did that needs no fix (a retired contract's data contract removed) is kept too.
+                ("info", odcs.report.infos),
                 ("warning", odcs.report.warnings),
                 ("failure", odcs.report.failures),
             ):
                 for entry in entries:
+                    if entry.title in ODCS_SOURCE_STATE_ADVICE:
+                        continue
+                    where = [in_repo(x) for x in entry.context]
                     getattr(self.report, level)(
                         title=entry.title,
-                        message=entry.message,
-                        context=", ".join(entry.context),
+                        message=in_repo(entry.message),
+                        context=", ".join(where),
                     )
+                    if level == "info":
+                        continue
                     # Listed with the published contract it is about, as a page's refused links are.
-                    for where in entry.context:
-                        about = _contract_of(where, longest_first)
+                    for one in where:
+                        about = _contract_of(one, longest_first)
                         if about and about[0] not in skipped:
                             self.links_not_written.setdefault(about[0], []).append(
                                 f"{entry.title}: {about[1]}"
@@ -3130,16 +3282,35 @@ def identity_config(
     return config
 
 
-def odcs_source(source_cls: Any, config_cls: Any, path: str, ctx: Any) -> Any:
+# The source's advice to turn on its own stateful ingestion, which ctx keeps off (odcs_source()). Without that state
+# the source still clears the AI context a contract stops giving on its logical dataset (it looks up what is
+# attributed to the contract), and ctx's checkpoint removes a removed contract's logical dataset. Only that state
+# removes what the source writes outside its logical datasets: terms and descriptions on a bound table, and retention
+# terms. ctx sets neither bind_to_physical_dataset nor retention_glossary_terms, so the advice would send ctx users to
+# a setting they cannot reach, for nothing. Turning either option on makes it true again.
+ODCS_SOURCE_STATE_ADVICE = frozenset(
+    {"ODCS glossary terms and descriptions are only removed with stateful ingestion"}
+)
+
+
+def odcs_source(
+    source_cls: Any,
+    config_cls: Any,
+    path: str,
+    ctx: Any,
+    server_overrides: Collection[Any] = (),
+) -> Any:
     """DataHub's `odcs` source, run inside ctx deploy's pipeline. Its own stateful ingestion is off: the pipeline's
     source already holds the checkpoint (a second registration fails the run), and the contracts' entities join
-    that source's state, so a contract removed from the repo is removed as a page is."""
+    that source's state, so a contract removed from the repo is removed as a page is. It shares the pipeline's
+    context, so its DataHub connection too: the source checks tables, owners, terms and data products there."""
     return source_cls(
         config_cls(
             path=path,
             # ctx check refuses a contract that breaks its schema; so does the deploy.
             strict_validation=True,
             stateful_ingestion={"enabled": False},
+            server_overrides=list(server_overrides),
         ),
         ctx,
     )

@@ -11,13 +11,16 @@ DEV maps each `servers[].environment` its contracts use to the env DataHub has i
               dev: DEV
               prod: PROD
 
-ODCS leaves `environment` free text, so ctx reads no env from it without this mapping. With it, ctx deploy gives
-DataHub's source a `server_overrides` entry per server of each contract. DataHub links only one server's table (the
-first whose type it maps), so ctx check looks at that server alone: an environment the mapping leaves out (ODC006)
-or no environment (ODC007) would link its table under PROD.
+ODCS leaves `environment` free text, so ctx reads no env from it without this mapping. DataHub links only one
+server's table (the first whose type it maps), so ctx check looks at that server alone: an environment the mapping
+leaves out (ODC006) or no environment (ODC007) would link its table under PROD. ctx deploy gives DataHub's source
+one `server_overrides` entry per contract, for that server: an entry per server would let two servers of one
+contract with the same name (ODCS allows it) give the linked one the other's env.
 """
 
 from typing import Any
+
+from datahub_context.builtin.standards.odcs import model
 
 KEY = "contract_envs"
 
@@ -83,22 +86,14 @@ def mapping(target: dict[str, Any] | None) -> dict[str, str] | None:
     }
 
 
-def servers(doc: dict[str, Any]) -> list[tuple[str, str]]:
-    """Each (server, environment) a contract declares with both set."""
-    listed = doc.get("servers")
-    if not isinstance(listed, list):
-        return []  # ODC003 reports servers that are not a list
-    out = []
-    for s in listed:
-        if isinstance(s, dict) and s.get("server") and s.get("environment"):
-            out.append((str(s["server"]), str(s["environment"])))
-    return out
-
-
-def overrides(doc: dict[str, Any], envs: dict[str, str]) -> list[tuple[str, str]]:
-    """(server, env) for DataHub's `server_overrides`, one contract's: each server whose environment `envs` maps."""
-    return [
-        (server, envs[environment.strip().lower()])
-        for server, environment in servers(doc)
-        if environment.strip().lower() in envs
-    ]
+def override(doc: dict[str, Any], envs: dict[str, str]) -> tuple[str, str, str] | None:
+    """(contract id, server, env) for DataHub's `server_overrides`: the server DataHub links, when `envs` maps its
+    environment. None when no server is linked, its environment is unmapped (ODC006) or unset (ODC007), or the
+    contract has no id (the schema requires one)."""
+    server = model.linked_server(doc)
+    contract_id = str(doc.get("id") or "").strip()
+    if server is None or not contract_id:
+        return None
+    env = envs.get(str(server.get("environment") or "").strip().lower())
+    name = model.server_text(server, "server")
+    return (contract_id, name, env) if env and name else None
