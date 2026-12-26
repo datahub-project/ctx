@@ -18,6 +18,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/datahub-project/ctx"
+Documentation = "https://docs.datahub.com/docs/features/feature-guides/context/context-as-code"
 Repository = "https://github.com/datahub-project/ctx"
 Issues = "https://github.com/datahub-project/ctx/issues"
 Specification = "https://github.com/datahub-project/ctx/blob/main/SPEC.md"
