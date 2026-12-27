@@ -4,7 +4,10 @@
 and no restating what the page already says. Each check returns the reason a line is rejected, or None."""
 
 import re
+import threading
 from collections.abc import Iterable
+
+from markdown_it import MarkdownIt
 
 OBSERVATION = re.compile(
     r"\b\d+\s*(of|/|out of)\s*\d+\b|\d+(\.\d+)?\s*%|\b(observed|observation|observations|queries|query patterns?|"
@@ -203,12 +206,31 @@ def identifiers(text: str) -> set:
     return {i for i in ids if i not in STOP_IDS and not i.isdigit()}
 
 
+COMMONMARK = MarkdownIt("commonmark")
+PARSING = threading.Lock()  # markdown-it fills its rule cache on first use, unguarded
+
+
+def code_lines(text: str) -> set[int]:
+    """Indexes of the lines of `text` in a code block, fenced or indented, as CommonMark
+    reads them (in lists and quotes too). HTML is not read as code."""
+    with PARSING:
+        tokens = COMMONMARK.parse(text)
+    return {
+        i
+        for t in tokens
+        if t.map and t.type in ("fence", "code_block")
+        for i in range(*t.map)
+    }
+
+
 def statements(body: str) -> list[str]:
-    """Bullets and prose sentences of a page body; what a new line must not restate."""
+    """Bullets and prose sentences of a page body; what a new line must not restate.
+    Code is not a statement: an example's SQL does not say what a rule says."""
     out = []
-    for line in body.split("\n"):
+    code = code_lines(body)
+    for i, line in enumerate(body.split("\n")):
         line = line.strip()
-        if not line or line.startswith(("#", "```")):
+        if i in code or not line or line.startswith("#"):
             continue
         line = re.sub(r"^([-*]|\d+\.)\s+", "", line)
         out += [s for s in re.split(r"(?<=[.!?])\s+", line) if s]

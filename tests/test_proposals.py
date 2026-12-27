@@ -5,7 +5,7 @@ import pytest
 from datahub_context.pages import Repo
 from datahub_context.proposals import prs
 from datahub_context.proposals import render as R
-from datahub_context.proposals.style import observation, restates, ste
+from datahub_context.proposals.style import observation, restates, statements, ste
 
 
 def test_style_rules():
@@ -36,6 +36,54 @@ def test_add_to_section_appends_or_creates():
     assert R.add_to_section("# T\n\nintro\n", "Pitfalls", ["- c"]).endswith(
         "## Pitfalls\n\n- c\n"
     )
+
+
+SQL = "SELECT COUNT(*) FROM USAGE WHERE USAGE.IS_TEST = FALSE"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        f"```sql\n{SQL}\n```",
+        f"~~~sql\n{SQL}\n~~~",
+        f"- Count them:\n\n  ```sql\n  {SQL}\n  ```",
+        f"- - ```sql\n    {SQL}\n    ```",
+        f"> ```sql\n> {SQL}\n> ```",
+        f"````md\n```\n{SQL}\n```\n````",
+        f"```sql\n{SQL}\n",  # never closed
+        f"Count them:\n\n    {SQL}",  # indented
+    ],
+)
+def test_code_is_not_a_statement(block):
+    body = f"# Renewals\n\nJoin `ACCOUNTS` to `USAGE`.\n\n## Example\n\n{block}\n"
+    assert all("IS_TEST" not in s for s in statements(body))
+    line = "Filter `USAGE.IS_TEST = FALSE` before you count renewals."
+    assert restates(line, statements(body)) is None
+
+
+def test_prose_that_looks_like_code_is_a_statement():
+    body = (
+        "```USAGE``` is the event table.\n\n- Count renewals.\n\n"
+        "    Rows in `ACCOUNTS` include sandboxes.\n\n"
+        "<details>\n<summary>More</summary>\n\nFilter `IS_TEST` first.\n\n</details>\n"
+    )
+    said = " ".join(statements(body))
+    assert "USAGE" in said and "ACCOUNTS" in said and "IS_TEST" in said
+
+
+def test_html_is_read_as_before():
+    body = "<pre>SELECT 1</pre> Filter `USAGE.IS_TEST` before joining `ACCOUNTS.ID`.\n"
+    line = "Filter `USAGE.IS_TEST` before joining `ACCOUNTS.ID`."
+    assert restates(line, statements(body))
+
+
+def test_a_heading_inside_code_neither_starts_nor_ends_a_section():
+    body = (
+        "# T\n\n## Rules\n\n- a\n\n```python\n## Query\nq = 1\n```\n\n## Other\n\nx\n"
+    )
+    assert R.section_span(body.split("\n"), "Query") is None
+    out = R.add_to_section(body, "Rules", ["- b"])
+    assert out.index("q = 1") < out.index("- b") < out.index("## Other")
 
 
 def test_violations_issue_quotes_the_rule_as_text_and_dry_run_writes_it(tmp_path):
