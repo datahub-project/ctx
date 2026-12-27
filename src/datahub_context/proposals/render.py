@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from datahub_context.proposals.style import observation
+from datahub_context.proposals.style import code_lines, observation
 
 GUIDE_SECTIONS = ("Canonical sources", "Rules", "Pitfalls")
 TABLE_SECTIONS = {"gotcha": "Gotchas", "column_note": "Columns"}
@@ -30,14 +30,18 @@ def bullet(f: dict[str, Any]) -> str:
 
 
 def section_span(lines: list[str], name: str):
-    """(start, end) of the section headed `name` at level 2 or 3, case-insensitive; end is exclusive."""
+    """(start, end) of the section headed `name` at level 2 or 3, case-insensitive; end is exclusive.
+    A `#` line inside a code block (a comment in an example) neither starts nor ends a section."""
     head = re.compile(rf"^(#{{2,3}})\s+{re.escape(name)}\s*$", re.IGNORECASE)
+    code = code_lines("\n".join(lines))
     for i, line in enumerate(lines):
-        m = head.match(line)
+        m = None if i in code else head.match(line)
         if m:
             level = len(m.group(1))
             j = i + 1
-            while j < len(lines) and not re.match(rf"^#{{1,{level}}}\s", lines[j]):
+            while j < len(lines) and (
+                j in code or not re.match(rf"^#{{1,{level}}}\s", lines[j])
+            ):
                 j += 1
             return i, j
     return None
