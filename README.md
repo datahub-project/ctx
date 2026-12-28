@@ -1,7 +1,11 @@
 # datahub-context (`ctx`)
 
-**`ctx` is an open source CLI from DataHub that makes it easy to manage context the same way you manage code, on top
-of open standards.**
+**`ctx` is an open source CLI from DataHub for context as code. It makes it easy to manage context the same way you
+manage code, on top of open standards.**
+
+**Documentation:** [Context as Code (ctx)](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code),
+with quickstarts for [open-source DataHub](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart)
+and [DataHub Cloud](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart-cloud).
 
 An analytics agent is only as good as what it knows about your data: which table to use, which filter everyone
 forgets, what "active" means here. That knowledge usually lives in wikis, Slack threads and people's heads,
@@ -38,6 +42,11 @@ ctx --version
 
 Extras: `datahub-context[deploy]` to publish to DataHub (the CI workflows install it), `[rdf]` to check ontologies,
 `[evals]` to import evals.
+
+For a step-by-step walkthrough, from install to a page published in DataHub, follow the quickstart for
+[open-source DataHub](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart) or
+[DataHub Cloud](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart-cloud). To try
+ctx without DataHub, read on.
 
 ## Try it (five minutes, no DataHub needed)
 
