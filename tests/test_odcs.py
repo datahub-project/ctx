@@ -680,15 +680,7 @@ def test_ctx_encodes_a_dataset_name_as_datahub_does():
     [
         ("contracts/orders.yaml", "contracts/Orders.yaml"),
         # é as one character, then as e and a combining accent: macOS holds the two as one file.
-        pytest.param(
-            "contracts/caf\u00e9.yaml",
-            "contracts/cafe\u0301.yaml",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="ctx lists a repo's files with `git ls-tree` without -z, so git quotes a path with a "
-                "non-ASCII character and no such contract is read",
-            ),
-        ),
+        ("contracts/caf\u00e9.yaml", "contracts/cafe\u0301.yaml"),
     ],
     ids=["case", "unicode-normalization"],
 )

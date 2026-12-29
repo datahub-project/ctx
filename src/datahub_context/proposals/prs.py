@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from datahub_context import gitrun
 from datahub_context.pages import Repo, id_keys
 from datahub_context.proposals import render as R
 
@@ -49,6 +50,8 @@ def parse_marker(body: str) -> dict[str, str] | None:
 
 
 def sh(cwd: str, *a: str, input_text: str | None = None) -> str:
+    if a[0] == "git":
+        return gitrun.run(a[1:], cwd=cwd, input=input_text).stdout
     return subprocess.run(
         list(a), cwd=cwd, check=True, capture_output=True, text=True, input=input_text
     ).stdout

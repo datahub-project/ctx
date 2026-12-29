@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from datahub_context import deploy_evals
+from datahub_context import deploy_evals, gitrun
 from datahub_context import eval_version as ev
 
 MAP_KEYS = ("question", "definition", "judges", "judge_names", "name")
@@ -426,12 +426,7 @@ def scan(
 
 def _git(folder: Path, *args: str) -> str | None:
     try:
-        return subprocess.run(
-            ["git", "-C", str(folder), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        return gitrun.run(["-C", str(folder), *args]).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
 

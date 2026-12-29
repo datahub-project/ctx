@@ -26,6 +26,7 @@ from datahub_context import (
     contract_urns,
     deploy_evals,
     eval_version,
+    gitrun,
     ir,
     ruleset,
     standard,
@@ -1186,9 +1187,7 @@ class _Staged:
 
 
 def _git_run(repo_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(repo_path), *args], capture_output=True, text=True
-    )
+    return gitrun.run(["-C", str(repo_path), *args], check=False)
 
 
 def _unstaged(repo_path: Path, root: str, rel: str) -> bool:
@@ -3201,11 +3200,8 @@ def _locate(repo_path: Path, root: str) -> tuple[Path, str]:
         ctx_dir = found
     try:
         top = Path(
-            subprocess.run(
-                ["git", "-C", str(ctx_dir), "rev-parse", "--show-toplevel"],
-                check=True,
-                capture_output=True,
-                text=True,
+            gitrun.run(
+                ["-C", str(ctx_dir), "rev-parse", "--show-toplevel"]
             ).stdout.strip()
         ).resolve()
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -3669,11 +3665,7 @@ def _move_pages(
             continue
         (base_dir / dest).parent.mkdir(parents=True, exist_ok=True)
         try:
-            subprocess.run(
-                ["git", "-C", str(base_dir), "mv", old, dest],
-                check=True,
-                capture_output=True,
-            )
+            gitrun.run(["-C", str(base_dir), "mv", old, dest])
         except (OSError, subprocess.CalledProcessError):
             # Not a git repo, or the file is not tracked.
             (base_dir / old).rename(base_dir / dest)

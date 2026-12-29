@@ -62,6 +62,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test still running after 10 minutes is stuck: print every thread's stack, so a hang says where it waits.
+faulthandler_timeout = 600
 
 [tool.coverage.run]
 source = ["datahub_context"]

@@ -7,14 +7,15 @@ import fnmatch
 import posixpath
 import re
 import subprocess
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
-from datahub_context import standard
+from datahub_context import codeowners, gitrun, standard
 from datahub_context.eval_format import sql_names
 from datahub_context.eval_version import is_eval, other_kind
 
@@ -320,8 +321,112 @@ def parse(path: str, text: str, layout: Layout | None = None) -> Page | None:
     )
 
 
+# A full commit id: what it names never changes, so what ctx read at it can be kept.
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+# Text files a snapshot holds; larger or other files are read from git when asked for.
+_SNAPSHOT_SUFFIXES = (".md", ".yaml", ".yml", ".sql", ".json", ".txt", ".csv")
+_SNAPSHOT_MAX_BYTES = 1 << 20
+
+
+class _Snapshot:
+    """The files under a context root at one commit, and the text of each small text file, read in two git calls
+    (ls-tree, then cat-file --batch) instead of one per file. Paths are from the git root, which `path` must be.
+    A file git cannot give whole here (its object missing, say) is left out of `texts`: it is read on its own."""
+
+    def __init__(self, path: Path, commit: str, prefix: str):
+        listed = gitrun.run(
+            [
+                "-C",
+                str(path),
+                "ls-tree",
+                "-r",
+                "-z",
+                "-l",
+                commit,
+                "--",
+                prefix or ".",
+                *codeowners.PATHS,
+            ]
+        ).stdout
+        self.names: list[str] = []
+        wanted: list[tuple[str, str]] = []
+        for entry in filter(None, listed.split("\0")):
+            meta, name = entry.split("\t", 1)
+            _, kind, oid, size = meta.split()
+            # A submodule too, as `ls-tree --name-only` lists it.
+            self.names.append(name)
+            if (
+                kind == "blob"
+                and (name.endswith(_SNAPSHOT_SUFFIXES) or name in codeowners.PATHS)
+                and size.isdigit()  # not when the object is missing
+                and int(size) <= _SNAPSHOT_MAX_BYTES
+            ):
+                wanted.append((oid, name))
+        # name -> text; None when the file is not UTF-8. A listed name not here is read from git when asked for.
+        self.texts: dict[str, str | None] = {}
+        if not wanted:
+            return
+        data = gitrun.run(
+            ["-C", str(path), "cat-file", "--batch"],
+            input="".join(f"{oid}\n" for oid, _ in wanted),
+            text=False,
+        ).stdout
+        at = 0
+        for _, name in wanted:
+            nl = data.index(b"\n", at)
+            header = data[at:nl].split()
+            at = nl + 1
+            if len(header) < 3:  # `<oid> missing`
+                continue
+            size = int(header[2])
+            body = data[at : at + size]
+            at += size + 1
+            try:
+                # Newlines as `git show` gives them in text mode, and as reading the working tree does.
+                self.texts[name] = (
+                    body.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                )
+            except UnicodeDecodeError:
+                self.texts[name] = None
+
+
+# The last few snapshots read, by (repo path, commit, context root): one ctx command often makes several Repos at
+# the same commit. None: a partial clone, where listing sizes would fetch every file, so each is read on its own.
+_SNAPSHOTS: "OrderedDict[tuple[str, str, str], _Snapshot | None]" = OrderedDict()
+_SNAPSHOTS_KEPT = 8
+
+
+def _partial_clone(path: Path) -> bool:
+    # Older git marks a partial clone with extensions.partialClone, newer with a promisor remote.
+    return bool(
+        gitrun.run(
+            [
+                "-C",
+                str(path),
+                "config",
+                "--get-regexp",
+                r"^(extensions\.partialclone|remote\..*\.promisor)$",
+            ],
+            check=False,
+        ).stdout.strip()
+    )
+
+
+def _snapshot(path: Path, commit: str, prefix: str) -> _Snapshot | None:
+    key = (str(path.resolve()), commit, prefix)
+    if key in _SNAPSHOTS:
+        _SNAPSHOTS.move_to_end(key)
+        return _SNAPSHOTS[key]
+    snap = None if _partial_clone(path) else _Snapshot(path, commit, prefix)
+    _SNAPSHOTS[key] = snap
+    while len(_SNAPSHOTS) > _SNAPSHOTS_KEPT:
+        _SNAPSHOTS.popitem(last=False)
+    return snap
+
+
 class Repo:
-    """A context repo at a ref (None = the working tree). `root` is the context root inside the git repo."""
+    """A context repo at a ref (None = the working tree). `root` is the context root inside the git repo. At a full
+    commit id, files are listed and read once (`_Snapshot`), since nothing there can change."""
 
     def __init__(self, path: Path, ref: str | None = None, root: str = ""):
         self.path, self.ref, self.prefix = (
@@ -332,6 +437,7 @@ class Repo:
         self._exclude: list[str] | None = None
         self._layout: Layout | None = None
         self._skill_roots: list[str] | None = None
+        self._snapshot: _Snapshot | Literal[False] | None = None  # False: not used here
 
     def excluded(self, rel: str) -> bool:
         """Not context: an agent file, or a path matching ctx.yaml's `exclude`. ctx does not check, list or
@@ -343,16 +449,53 @@ class Repo:
         return any(fnmatch.fnmatchcase(rel, p) for p in self._exclude)
 
     def git(self, *args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", str(self.path), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        return gitrun.run(["-C", str(self.path), *args]).stdout
+
+    def _snap(self) -> _Snapshot | None:
+        """The snapshot of the files at this Repo's ref, when the ref is a full commit id and the path is the git
+        root. None (each file read on its own, as before) in a partial clone, which would fetch every file to list
+        it, and when git cannot list the commit (one this clone does not have, say)."""
+        if self._snapshot is None:
+            self._snapshot = False
+            if (
+                self.ref
+                and _COMMIT_ID.fullmatch(self.ref)
+                and (self.path / ".git").exists()
+            ):
+                try:
+                    self._snapshot = (
+                        _snapshot(self.path, self.ref, self.prefix) or False
+                    )
+                except (subprocess.CalledProcessError, OSError, ValueError, IndexError):
+                    pass
+        return self._snapshot or None
+
+    def read_from_root(self, path: str) -> str | None:
+        """A file by its path from the git root, not the context root, at this Repo's ref or in the working tree;
+        None when it is missing or not UTF-8 text."""
+        if not self.ref:
+            try:
+                return (self.path / path).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return None
+        snap = self._snap()
+        # A path such as `./q.sql` or `a/../b.md` is git's to resolve: the snapshot holds plain paths only.
+        if snap is not None and posixpath.normpath(path) == path:
+            if path in snap.texts:
+                return snap.texts[path]
+            if path not in snap.names:
+                return None
+        try:
+            return self.git(*gitrun.EXACT_PATH, "show", f"{self.ref}:{path}")
+        except (subprocess.CalledProcessError, OSError, UnicodeDecodeError):
+            return None
 
     def files(self) -> list[str]:
-        if self.ref:
-            names = self.git("ls-tree", "-r", "--name-only", self.ref).split("\n")
+        snap = self._snap()
+        if snap is not None:
+            names = snap.names
+        elif self.ref:
+            names = self.git("ls-tree", "-r", "-z", "--name-only", self.ref).split("\0")
         else:
             names = [
                 str(p.relative_to(self.path))
@@ -382,27 +525,26 @@ class Repo:
 
     def read(self, rel: str) -> str | None:
         """The file's text; None when it is missing or not UTF-8 text (a binary file)."""
+        if self.ref:
+            return self.read_from_root(self.prefix + rel)
         try:
-            if self.ref:
-                return self.git("show", f"{self.ref}:{self.prefix}{rel}")
             return (self.path / self.prefix / rel).read_text(encoding="utf-8")
-        except (subprocess.CalledProcessError, FileNotFoundError, UnicodeDecodeError):
+        except (FileNotFoundError, UnicodeDecodeError):
             return None
 
     def read_bytes(self, rel: str) -> bytes | None:
         """The file's bytes, for a file that may not be text; None when it is missing."""
         try:
             if self.ref:
-                return subprocess.run(
+                return gitrun.run(
                     [
-                        "git",
                         "-C",
                         str(self.path),
+                        *gitrun.EXACT_PATH,
                         "show",
                         f"{self.ref}:{self.prefix}{rel}",
                     ],
-                    check=True,
-                    capture_output=True,
+                    text=False,
                 ).stdout
             return (self.path / self.prefix / rel).read_bytes()
         except (subprocess.CalledProcessError, FileNotFoundError):
@@ -546,11 +688,10 @@ class Repo:
         if not rels:
             return {}
         out: dict[str, str | None] = {}
-        data = subprocess.run(
-            ["git", "-C", str(self.path), "cat-file", "--batch"],
+        data = gitrun.run(
+            ["-C", str(self.path), "cat-file", "--batch"],
             input="".join(f"{ref}:{self.prefix}{r}\n" for r in rels).encode(),
-            check=True,
-            capture_output=True,
+            text=False,
         ).stdout
         pos = 0
         for r in rels:
@@ -581,7 +722,9 @@ class Repo:
             text = self.read(rel)
             if text is None and base:
                 try:
-                    text = self.git("show", f"{base}:{self.prefix}{rel}")
+                    text = self.git(
+                        *gitrun.EXACT_PATH, "show", f"{base}:{self.prefix}{rel}"
+                    )
                 except subprocess.CalledProcessError:
                     return None
             return text
@@ -625,7 +768,9 @@ class Repo:
                 if not base:
                     return None
                 try:
-                    text: str | None = self.git("show", f"{base}:{self.prefix}{rel}")
+                    text: str | None = self.git(
+                        *gitrun.EXACT_PATH, "show", f"{base}:{self.prefix}{rel}"
+                    )
                 except subprocess.CalledProcessError:
                     return None
             else:

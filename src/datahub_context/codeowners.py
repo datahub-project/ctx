@@ -159,7 +159,7 @@ def load(repo: Any) -> tuple[str | None, list[Rule]]:
     for rel in PATHS:
         try:
             if repo.ref:
-                text = repo.git("show", f"{repo.ref}:{rel}")
+                text = repo.read_from_root(rel)
             else:
                 f = repo.path / rel
                 text = f.read_text(encoding="utf-8") if f.is_file() else None

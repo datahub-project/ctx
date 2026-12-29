@@ -40,6 +40,8 @@ import click
 import requests
 import yaml
 
+from datahub_context import gitrun
+
 API = 1
 GROUP = "ctx.telemetry_sinks"
 BUILTIN = "datahub"
@@ -216,14 +218,7 @@ def repo_id(start: Path | None = None, here_only: bool = False) -> str | None:
 
 
 def _git(cwd: Path | None, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd or Path.cwd(),
-        capture_output=True,
-        text=True,
-        timeout=2,
-        check=True,
-    ).stdout.strip()
+    return gitrun.run(args, cwd=cwd or Path.cwd(), timeout=2).stdout.strip()
 
 
 def first_commit_id(start: Path | None = None) -> str | None:

@@ -18,12 +18,12 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-import subprocess
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from datahub_context import gitrun
 from datahub_context.builtin.standards.okf.model import split_frontmatter
 from datahub_context.lint import REFS, Finding
 from datahub_context.pages import (
@@ -167,11 +167,10 @@ def _bundle_files(repo: Repo, files: list[str], root: str) -> list[str]:
     if repo.ref or not mine:
         return mine
     try:
-        done = subprocess.run(
-            ["git", "-C", str(repo.path), "check-ignore", "--stdin"],
+        done = gitrun.run(
+            ["-C", str(repo.path), "check-ignore", "--stdin"],
             input="\n".join(repo.prefix + f for f in mine),
-            capture_output=True,
-            text=True,
+            check=False,
         )
     except OSError:
         return mine
