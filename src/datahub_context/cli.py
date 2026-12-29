@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 from datahub_context import (
     codeowners,
+    contract_urns,
     deploy_evals,
     eval_version,
     ir,
@@ -7000,6 +7001,7 @@ def _deploy(
         + de.problems(target)
         + dm.problems(target)
         + dd.problems(target)
+        + contract_urns.problems(target)
     )
     if bad_write_back:
         raise click.UsageError(f"ctx.yaml {'; '.join(bad_write_back)}")

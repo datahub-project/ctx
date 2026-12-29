@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from datahub_context import contract_envs, ir, ruleset, standard, standards
+from datahub_context import (
+    contract_envs,
+    contract_urns,
+    ir,
+    ruleset,
+    standard,
+    standards,
+)
 from datahub_context import deploy as dp
 from datahub_context.builtin.standards.odcs import model
 from datahub_context.builtin.standards.okf.listing import TOP_INDEXED
@@ -58,7 +65,7 @@ def test_a_repo_that_does_not_name_odcs_reads_no_contracts(tmp_path):
 def test_a_repo_that_names_odcs_checks_its_contracts(tmp_path):
     repo = _repo(tmp_path, "  odcs: 3.1.0\n")
     assert _odc(repo) == [("contracts/orders.yaml", "ODC001")]
-    assert {"ODC001", "ODC002", "ODC003", "ODC004"} <= ruleset.resolve(
+    assert {"ODC001", "ODC002", "ODC003", "ODC004", "ODC008"} <= ruleset.resolve(
         repo.config()
     ).active
     (tmp_path / "contracts" / "orders.yaml").write_text(CONTRACT)
@@ -354,15 +361,17 @@ def _deploy(
     contracts: dict[str, str],
     target: dict | None = None,
     uncommitted: dict[str, str] | None = None,
+    ctx_yaml: str = "",
 ):
     """ctx deploy's pipeline on a repo of these contracts, into a file: (the source, the MCPs written). The
-    `uncommitted` files are written to the clone after the commit the deploy publishes."""
+    `uncommitted` files are written to the clone after the commit the deploy publishes; `ctx_yaml` is added to
+    ctx.yaml."""
     # acryl-datahub is the optional deploy extra.
     from datahub.ingestion.run.pipeline import Pipeline
 
     src = tmp_path / "src"
     src.mkdir()
-    (src / "ctx.yaml").write_text("profile:\n  okf: '0.2'\n  odcs: 3.1.0\n")
+    (src / "ctx.yaml").write_text("profile:\n  okf: '0.2'\n  odcs: 3.1.0\n" + ctx_yaml)
     for path, text in contracts.items():
         (src / path).parent.mkdir(parents=True, exist_ok=True)
         (src / path).write_text(text)
@@ -517,7 +526,7 @@ class _Stateful:
         subprocess.run([*git, "add", "-A"], cwd=self.root, check=True)
         subprocess.run([*git, "commit", "-qm", "change"], cwd=self.root, check=True)
 
-    def deploy(self, run: str, earlier_ctx: bool = False):
+    def deploy(self, run: str, earlier_ctx: bool = False, target: dict | None = None):
         """(the source, the URNs soft-deleted). `earlier_ctx` deploys as ctx did before it dropped the glossary
         term key aspects the framework adds."""
         import types
@@ -532,7 +541,7 @@ class _Stateful:
             owner_repo="example-org/analytics",
             branch="main",
             ref="HEAD",
-            target={},
+            target=target or {},
             sink={"type": "file", "config": {"filename": str(out)}},
             graph=dp.plan(repo, "example-org/analytics", repo.config(), {}),
         )
@@ -1421,3 +1430,267 @@ def test_a_published_contract_moved_to_a_folder_ctx_does_not_read_keeps_what_was
     ]
     assert "ctx check holds it back (ODC005)" in failure.message
     assert removed == []
+
+
+def _contract_urns(mcps: str) -> set[str]:
+    return {
+        m["entityUrn"]
+        for m in json.loads(mcps)
+        if m.get("aspectName") == "dataContractProperties"
+    }
+
+
+def _assertion_urns(mcps: str) -> set[str]:
+    return {
+        m["entityUrn"] for m in json.loads(mcps) if m.get("entityType") == "assertion"
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (None, False),
+        ("repo", False),
+        ("id", False),
+        (" ID ", False),
+        ("ids", True),
+        ("plain", True),
+        (True, True),
+        (["repo"], True),
+    ],
+)
+def test_contract_urns_is_checked(value, problem):
+    got = contract_urns.problems({"contract_urns": value})
+    assert bool(got) is problem
+    if problem:
+        assert got[0].startswith("publish.targets.datahub.contract_urns: must be repo")
+
+
+@pytest.mark.parametrize(
+    ("target", "urn"),
+    [
+        ({}, "urn:li:dataContract:example-org/analytics/orders/orders"),
+        (
+            {"contract_urns": "repo"},
+            "urn:li:dataContract:example-org/analytics/orders/orders",
+        ),
+        ({"contract_urns": "id"}, "urn:li:dataContract:orders/orders"),
+    ],
+)
+def test_a_data_contracts_urn_is_its_id_and_schema_entry_never_its_dataset(
+    tmp_path, target, urn
+):
+    """So a deprecated contract and its replacement can govern one table; under `repo` the URN also names the repo."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": ORDERS}, target)
+    assert not source.report.failures
+    assert _contract_urns(mcps) == {urn}
+
+
+def test_a_contract_id_that_changes_key_is_written_anew_and_its_assertions_keep_their_urns(
+    tmp_path,
+):
+    """A repo deployed before contract_urns (dataset-keyed) or one switching between repo and id: the next deploy
+    writes the data contract under its new URN and stale removal soft-deletes the old one, which can be restored.
+    The assertions, and so their run history, keep their URNs."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    first, removed = repo.deploy("first")
+    assert not first.report.failures and removed == []
+    second, removed = repo.deploy("second", target={"contract_urns": "id"})
+    assert not second.report.failures
+    assert removed == ["urn:li:dataContract:example-org/analytics/orders/orders"]
+    before = (tmp_path / "first.json").read_text()
+    after = (tmp_path / "second.json").read_text()
+    assert _contract_urns(after) == {"urn:li:dataContract:orders/orders"}
+    assert _assertion_urns(after) and _assertion_urns(after) == _assertion_urns(before)
+
+
+def test_a_data_contract_the_source_cannot_write_holds_the_contract_back(
+    tmp_path, monkeypatch
+):
+    """Its dataset and assertions are written, its data contract not (a URN over DataHub's limit, an empty part, an
+    error building it). Were the deploy to go on, stale removal would soft-delete the data contract an earlier deploy
+    wrote. The contract is held back instead, a failure that names it, so what was published stays."""
+    odcs_source = pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    _, removed = repo.deploy("first")
+    assert removed == []
+
+    def cannot_build(self, *args, **kwargs):
+        raise RuntimeError("no")
+        yield  # pragma: no cover - a generator, as the source's is
+
+    monkeypatch.setattr(odcs_source.ODCSSource, "_emit_data_contract", cannot_build)
+    source, removed = repo.deploy("second")
+    assert "Could not write an ODCS data contract" in {
+        w.title for w in source.report.warnings
+    }
+    assert _failures(source)["Data contract not published"] == ["contracts/orders.yaml"]
+    (failure,) = [
+        f for f in source.report.failures if f.title == "Data contract not published"
+    ]
+    assert "Could not write an ODCS data contract" in failure.message
+    assert not [u for u in removed if u.startswith("urn:li:dataContract:")]
+
+
+def test_the_source_keys_data_contracts_on_the_id_after_the_prefix_ctx_gives():
+    config = pytest.importorskip("datahub.ingestion.source.odcs.odcs_config")
+    got = dp.odcs_source(
+        lambda cfg, ctx: cfg,
+        config.ODCSSourceConfig,
+        "/nowhere",
+        None,
+        (),
+        "example-org/analytics",
+    )
+    assert got.data_contract_urn is config.DataContractUrnMode.ID
+    assert got.data_contract_urn_prefix == "example-org/analytics"
+    plain = dp.odcs_source(
+        lambda cfg, ctx: cfg, config.ODCSSourceConfig, "/nowhere", None
+    )
+    assert plain.data_contract_urn is config.DataContractUrnMode.ID
+    assert plain.data_contract_urn_prefix is None
+
+
+def _entries(*entries: str) -> str:
+    return CONTRACT + "schema:\n" + "".join(entries)
+
+
+@pytest.mark.parametrize(
+    ("entries", "says"),
+    [
+        (["  - name: a\n", "  - name: b\n"], []),
+        (["  - name: a\n    id: x\n", "  - name: b\n    id: y\n"], []),
+        # DataHub keeps spaces in a dataset's name, so these are two datasets with two data contracts.
+        (["  - name: a\n    id: x\n", "  - name: ' a '\n    id: y\n"], []),
+        (
+            ["  - name: a\n", "  - name: a\n"],
+            ["'a' and 'a', which DataHub writes as one dataset"],
+        ),
+        (
+            ["  - name: a\n    id: x\n", "  - name: a\n    id: y\n"],
+            ["which DataHub writes as one dataset"],
+        ),
+        # DataHub percent-encodes `,` in a dataset's name, so `a,b` and `a%2Cb` are one dataset.
+        (
+            ["  - name: a,b\n    id: x\n", "  - name: a%2Cb\n    id: y\n"],
+            ["which DataHub writes as one dataset"],
+        ),
+        (
+            [
+                "  - name: ''\n    id: x\n",
+                "  - name: ''\n    id: y\n",
+                "  - name: anchor\n    id: z\n",
+            ],
+            ["'' and '', which DataHub writes as one dataset"],
+        ),
+        (
+            ["  - name: a\n    id: x\n", "  - name: b\n    id: x\n"],
+            ["data contract key x"],
+        ),
+        # One entry's id is the other's name: two datasets and one data contract.
+        (
+            ["  - name: a\n    id: stable\n", "  - name: stable\n"],
+            ["data contract key stable"],
+        ),
+        # Entry 2 shares entry 0's dataset and entry 1's data contract: both are reported.
+        (
+            [
+                "  - name: a\n    id: x\n",
+                "  - name: b\n    id: y\n",
+                "  - name: a\n    id: y\n",
+            ],
+            [
+                "entries 0 and 2 have the names",
+                "entries 1 and 2 both have the data contract key y",
+            ],
+        ),
+    ],
+)
+def test_schema_entries_datahub_would_write_as_one_are_odc008(tmp_path, entries, says):
+    _repo(tmp_path, "  odcs: 3.1.0\n")
+    (tmp_path / "contracts" / "orders.yaml").write_text(_entries(*entries))
+    found = standard.findings(Repo(tmp_path))
+    assert not [f for f in found if f.rule == "ODC003"]
+    got = [f for f in found if f.rule == "ODC008"]
+    assert all(f.level == "error" for f in got)
+    assert len(got) == len(says) and all(
+        want in f.message for want, f in zip(says, got, strict=True)
+    )
+
+
+@pytest.mark.parametrize(
+    "rules", ["", "rules:\n  extends: recommended-2026.11\n  ignore: [ODC008]\n"]
+)
+def test_a_contract_with_odc008_is_never_published(tmp_path, rules):
+    """Held back whatever `rules:` says, as ODC004 is: one entry's data contract would replace the other's."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    text = _entries(
+        "  - name: a\n    id: stable\n    properties:\n      - name: x\n        logicalType: string\n",
+        "  - name: stable\n    properties:\n      - name: y\n        logicalType: string\n",
+    )
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": text}, ctx_yaml=rules)
+    assert "urn:li:dataPlatform:odcs" not in mcps and not _contract_urns(mcps)
+    assert _failures(source)["Data contract not published"] == ["contracts/orders.yaml"]
+
+
+def test_a_published_contract_that_gains_an_odc008_entry_keeps_what_it_published(
+    tmp_path,
+):
+    """An entry added whose data contract key repeats another's: the contract is held back, a failure naming ODC008,
+    so stale removal keeps the dataset, assertions and data contract the earlier deploy wrote."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    entry = "  - name: a\n    id: stable\n    properties:\n      - name: x\n        logicalType: string\n"
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _entries(entry)})
+    first, removed = repo.deploy("first")
+    assert not first.report.failures and removed == []
+    assert _contract_urns((tmp_path / "first.json").read_text())
+    colliding = "  - name: stable\n    properties:\n      - name: y\n        logicalType: string\n"
+    repo.commit({"contracts/orders.yaml": _entries(entry, colliding)})
+    source, removed = repo.deploy("second")
+    (failure,) = [
+        f for f in source.report.failures if f.title == "Data contract not published"
+    ]
+    assert "ctx check holds it back (ODC008)" in failure.message
+    assert removed == []
+
+
+def test_a_repo_deployed_with_dataset_keyed_data_contracts_is_renamed_on_its_next_deploy(
+    tmp_path, monkeypatch
+):
+    """Before contract_urns, ctx deploy left the source's default: data contracts named after the logical dataset.
+    The next deploy writes them under the id and stale removal soft-deletes the old ones; assertions keep their URNs."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    real = dp.odcs_source
+
+    def as_before(
+        source_cls, config_cls, path, ctx, server_overrides=(), contract_urn_prefix=None
+    ):
+        return source_cls(
+            config_cls(
+                path=path,
+                strict_validation=True,
+                stateful_ingestion={"enabled": False},
+                server_overrides=list(server_overrides),
+            ),
+            ctx,
+        )
+
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    monkeypatch.setattr(dp, "odcs_source", as_before)
+    _, removed = repo.deploy("first")
+    assert removed == []
+    (old,) = _contract_urns((tmp_path / "first.json").read_text())
+    assert "/" not in old.removeprefix("urn:li:dataContract:")
+    monkeypatch.setattr(dp, "odcs_source", real)
+    source, removed = repo.deploy("second")
+    assert not source.report.failures
+    assert removed == [old]
+    after = (tmp_path / "second.json").read_text()
+    assert _contract_urns(after) == {
+        "urn:li:dataContract:example-org/analytics/orders/orders"
+    }
+    assert _assertion_urns(after) == _assertion_urns(
+        (tmp_path / "first.json").read_text()
+    )

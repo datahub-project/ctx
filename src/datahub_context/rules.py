@@ -230,7 +230,7 @@ _RULES = [
     ),
     Rule(
         "DPL002",
-        "Invalid write_back, evals, deploy, drift_diff or contract_envs setting",
+        "Invalid write_back, evals, deploy, drift_diff, contract_envs or contract_urns setting",
         "`write_back` on the datahub target brings edits made in DataHub back to the repo: `mode` "
         "(pull_request, the default, direct_commit, or proposals: DataHub proposals come back as pull requests, "
         "one per page and author, and an edit made directly in DataHub is replaced on the next deploy), "
@@ -242,7 +242,9 @@ _RULES = [
         "release is not supported yet. `drift_diff` says what the hourly drift issue may show of DataHub's text "
         "and values: private_only (the default: only in a private GitHub repo), always, or never. "
         "`contract_envs` maps each data contract `servers[].environment` to the DataHub env its tables are "
-        "ingested under (`dev: DEV`). Fix the value.",
+        "ingested under (`dev: DEV`). `contract_urns` sets each data contract's URN: repo (the default: the "
+        "repo's owner/name, then the contract's id and schema entry) or id (the id and schema entry alone). Fix "
+        "the value.",
     ),
     Rule(
         "LAY001",

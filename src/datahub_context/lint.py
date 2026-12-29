@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from datahub_context import (
     contract_envs,
+    contract_urns,
     deploy_evals,
     deploy_mode,
     drift_diff,
@@ -766,6 +767,7 @@ def lint(
         + deploy_mode.problems(contract_envs.datahub_target(config))
         + drift_diff.problems(contract_envs.datahub_target(config))
         + contract_envs.problems(contract_envs.datahub_target(config))
+        + contract_urns.problems(contract_envs.datahub_target(config))
         + _datahub_target_shape(config)
     )
     for p in pages:

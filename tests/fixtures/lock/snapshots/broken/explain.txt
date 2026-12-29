@@ -45,6 +45,7 @@ Rules (ctx explain <RULE> says why and how to fix):
   ODC005  Data contract in a folder ctx does not read
   ODC006  Data contract server whose environment contract_envs does not map
   ODC007  Data contract server DataHub links with no environment
+  ODC008  Two schema entries of a data contract that DataHub would write as one
   PRF001  profile.osi
   PRF002  Standard version this ctx does not check
   PRF003  Profile older than this ctx
@@ -71,7 +72,7 @@ Rules (ctx explain <RULE> says why and how to fix):
   DOM003  Nested domain without a declared parent, or with a reserved name
   LIF001  Invalid lifecycle setting
   DPL001  A reference ctx deploy would leave unlinked
-  DPL002  Invalid write_back, evals, deploy, drift_diff or contract_envs setting
+  DPL002  Invalid write_back, evals, deploy, drift_diff, contract_envs or contract_urns setting
   LAY001  Page outside the standard folders
   STG001  Harvested page without sources
   STG002  Canonical page without an eval
@@ -302,6 +303,13 @@ Rules (ctx explain <RULE> says why and how to fix):
     },
     {
       "example": null,
+      "fix": null,
+      "id": "ODC008",
+      "title": "Two schema entries of a data contract that DataHub would write as one",
+      "why": "DataHub names each schema entry's logical dataset after the contract's id and the entry's name, and its data contract after the contract's id and the entry's key (its id, else its name). Two entries with one name would write one dataset; two with one key, such as one entry's id equal to another's name, one data contract. Rename one, or give each entry its own id."
+    },
+    {
+      "example": null,
       "fix": {
         "cmd": "ctx upgrade",
         "safe": false
@@ -510,8 +518,8 @@ Rules (ctx explain <RULE> says why and how to fix):
       "example": null,
       "fix": null,
       "id": "DPL002",
-      "title": "Invalid write_back, evals, deploy, drift_diff or contract_envs setting",
-      "why": "`write_back` on the datahub target brings edits made in DataHub back to the repo: `mode` (pull_request, the default, direct_commit, or proposals: DataHub proposals come back as pull requests, one per page and author, and an edit made directly in DataHub is replaced on the next deploy), `schedule` (a 5-field cron, UTC; hourly by default) and optionally `connection` (the GitHub App connection URN). It needs OKF on (no `okf: false`), or a page written back loses its frontmatter. `evals` (true, the default, or false) says whether ctx deploy publishes the repo's evals as DataHub's hosted evals. A deploy hook provisions both (SPEC.md 7.5). `deploy` says what a merge to main does: dry_run (a dry run; nothing is published) or merge (publish); release is not supported yet. `drift_diff` says what the hourly drift issue may show of DataHub's text and values: private_only (the default: only in a private GitHub repo), always, or never. `contract_envs` maps each data contract `servers[].environment` to the DataHub env its tables are ingested under (`dev: DEV`). Fix the value."
+      "title": "Invalid write_back, evals, deploy, drift_diff, contract_envs or contract_urns setting",
+      "why": "`write_back` on the datahub target brings edits made in DataHub back to the repo: `mode` (pull_request, the default, direct_commit, or proposals: DataHub proposals come back as pull requests, one per page and author, and an edit made directly in DataHub is replaced on the next deploy), `schedule` (a 5-field cron, UTC; hourly by default) and optionally `connection` (the GitHub App connection URN). It needs OKF on (no `okf: false`), or a page written back loses its frontmatter. `evals` (true, the default, or false) says whether ctx deploy publishes the repo's evals as DataHub's hosted evals. A deploy hook provisions both (SPEC.md 7.5). `deploy` says what a merge to main does: dry_run (a dry run; nothing is published) or merge (publish); release is not supported yet. `drift_diff` says what the hourly drift issue may show of DataHub's text and values: private_only (the default: only in a private GitHub repo), always, or never. `contract_envs` maps each data contract `servers[].environment` to the DataHub env its tables are ingested under (`dev: DEV`). `contract_urns` sets each data contract's URN: repo (the default: the repo's owner/name, then the contract's id and schema entry) or id (the id and schema entry alone). Fix the value."
     },
     {
       "example": null,
@@ -805,9 +813,9 @@ DPL001: A reference ctx deploy would leave unlinked
 
 
 === DPL002 (exit 0)
-DPL002: Invalid write_back, evals, deploy, drift_diff or contract_envs setting
+DPL002: Invalid write_back, evals, deploy, drift_diff, contract_envs or contract_urns setting
 
-`write_back` on the datahub target brings edits made in DataHub back to the repo: `mode` (pull_request, the default, direct_commit, or proposals: DataHub proposals come back as pull requests, one per page and author, and an edit made directly in DataHub is replaced on the next deploy), `schedule` (a 5-field cron, UTC; hourly by default) and optionally `connection` (the GitHub App connection URN). It needs OKF on (no `okf: false`), or a page written back loses its frontmatter. `evals` (true, the default, or false) says whether ctx deploy publishes the repo's evals as DataHub's hosted evals. A deploy hook provisions both (SPEC.md 7.5). `deploy` says what a merge to main does: dry_run (a dry run; nothing is published) or merge (publish); release is not supported yet. `drift_diff` says what the hourly drift issue may show of DataHub's text and values: private_only (the default: only in a private GitHub repo), always, or never. `contract_envs` maps each data contract `servers[].environment` to the DataHub env its tables are ingested under (`dev: DEV`). Fix the value.
+`write_back` on the datahub target brings edits made in DataHub back to the repo: `mode` (pull_request, the default, direct_commit, or proposals: DataHub proposals come back as pull requests, one per page and author, and an edit made directly in DataHub is replaced on the next deploy), `schedule` (a 5-field cron, UTC; hourly by default) and optionally `connection` (the GitHub App connection URN). It needs OKF on (no `okf: false`), or a page written back loses its frontmatter. `evals` (true, the default, or false) says whether ctx deploy publishes the repo's evals as DataHub's hosted evals. A deploy hook provisions both (SPEC.md 7.5). `deploy` says what a merge to main does: dry_run (a dry run; nothing is published) or merge (publish); release is not supported yet. `drift_diff` says what the hourly drift issue may show of DataHub's text and values: private_only (the default: only in a private GitHub repo), always, or never. `contract_envs` maps each data contract `servers[].environment` to the DataHub env its tables are ingested under (`dev: DEV`). `contract_urns` sets each data contract's URN: repo (the default: the repo's owner/name, then the contract's id and schema entry) or id (the id and schema entry alone). Fix the value.
 
 
 === EVL001 (exit 0)
@@ -995,6 +1003,12 @@ With contract_envs set on the datahub target, ctx deploy links a contract's tabl
 ODC007: Data contract server DataHub links with no environment
 
 With contract_envs set, the server DataHub links (the first whose type it maps) has no environment, so its table is linked under PROD with nothing said. Set its environment, or ignore ODC007 if PROD is right.
+
+
+=== ODC008 (exit 0)
+ODC008: Two schema entries of a data contract that DataHub would write as one
+
+DataHub names each schema entry's logical dataset after the contract's id and the entry's name, and its data contract after the contract's id and the entry's key (its id, else its name). Two entries with one name would write one dataset; two with one key, such as one entry's id equal to another's name, one data contract. Rename one, or give each entry its own id.
 
 
 === OKF001 (exit 0)

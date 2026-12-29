@@ -135,7 +135,7 @@ exit 1
   "not_moved": [],
   "ok": false,
   "rules": {
-    "active": 67,
+    "active": 68,
     "presets": [
       "all"
     ],

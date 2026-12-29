@@ -87,6 +87,22 @@ def test_check_rejects_release_and_unknown_values(tmp_path, value, says):
     assert r.exit_code == 2 and says in r.output
 
 
+def test_check_rejects_an_unknown_contract_urns_and_deploy_refuses_it(tmp_path):
+    """An unknown value would key every data contract one way now and another once fixed."""
+    root = _cli_repo(tmp_path)
+    (root / "ctx.yaml").write_text(
+        "project: t\npublish:\n  targets:\n  - datahub: {okf: true, contract_urns: plain}\n"
+    )
+    _commit(root, page(extra=OWNED), "contract_urns plain")
+    r = CliRunner().invoke(main, ["check", "-C", str(root), "--json"])
+    found = [f for f in json.loads(r.stdout)["findings"] if f["rule"] == "DPL002"]
+    says = "publish.targets.datahub.contract_urns: must be repo (URNs start with the repo's owner/name, the default)"
+    assert r.exit_code == 1 and len(found) == 1 and found[0]["message"].startswith(says)
+    # ctx deploy refuses it before reading DataHub.
+    r = CliRunner().invoke(main, ["deploy", "--repo", str(root), "--on-merge"])
+    assert r.exit_code == 2 and "contract_urns: must be repo" in r.output
+
+
 # ---------------------------------------------------------------- the workflow
 
 
