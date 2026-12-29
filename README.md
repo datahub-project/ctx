@@ -1,4 +1,4 @@
-# datahub-context (`ctx`)
+# Context as Code (`ctx`)
 
 **`ctx` is an open source CLI from DataHub for context as code. It makes it easy to manage context the same way you
 manage code, on top of open standards.**
