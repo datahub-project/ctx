@@ -338,6 +338,7 @@ def test_each_schema_entry_of_a_contract_is_a_logical_dataset_node():
         "contract in domains/sales/contracts/broken.yaml (ctx check: ODC003)",
         "contract in domains/sales/contracts/copy-of-accounts.yaml (ctx check: ODC004)",
         "contract in domains/sales/contracts/future.yaml (ctx check: ODC002)",
+        "contract in domains/sales/teamx/contracts/leads.yaml (ctx check: ODC005)",
     ]
 
 
@@ -1348,3 +1349,75 @@ def test_a_domain_whose_folder_is_named_contracts_is_read_under_it():
         "contracts",
     )
     assert Layout().under("guides/contracts/x.yaml", "contracts") == (False, None)
+
+
+@pytest.mark.parametrize(
+    ("broken", "rule"),
+    [
+        (
+            lambda text: text.replace(
+                "apiVersion: v3.1.0", "apiVersion: v3.1.0\nnot_a_field: 1"
+            ),
+            "ODC003",
+        ),
+        (
+            lambda text: text.replace("apiVersion: v3.1.0", "apiVersion: v9.0.0"),
+            "ODC002",
+        ),
+        (lambda text: "- not a contract\n", "ODC001"),
+    ],
+)
+def test_a_contract_ctx_check_holds_back_keeps_what_earlier_deploys_published(
+    tmp_path, broken, rule
+):
+    """Held back, its logical dataset, assertions and data contract are not written this run, but an earlier deploy's
+    state holds them: without a failure, stale removal would soft-delete them. The failure names the contract and
+    the rule, and stale removal is skipped, so they stay until the contract passes again."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    _, removed = repo.deploy("first")
+    assert removed == []
+    repo.commit({"contracts/orders.yaml": broken(_classified())})
+    source, removed = repo.deploy("second")
+    assert _failures(source)["Data contract not published"] == ["contracts/orders.yaml"]
+    (failure,) = [
+        f for f in source.report.failures if f.title == "Data contract not published"
+    ]
+    assert f"ctx check holds it back ({rule})" in failure.message
+    assert removed == []
+
+
+def test_a_contract_held_back_before_it_was_ever_published_is_a_failure_too(tmp_path):
+    """ctx deploy cannot tell whether an earlier deploy published it, so it keeps whatever might be there."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    source, mcps = _deploy(
+        tmp_path,
+        {
+            "contracts/orders.yaml": ORDERS.replace(
+                "apiVersion: v3.1.0", "apiVersion: v9.0.0"
+            )
+        },
+    )
+    assert _failures(source)["Data contract not published"] == ["contracts/orders.yaml"]
+    assert "urn:li:dataPlatform:odcs" not in mcps
+
+
+def test_a_published_contract_moved_to_a_folder_ctx_does_not_read_keeps_what_was_published(
+    tmp_path,
+):
+    """Moved into a team folder ctx.yaml does not declare, the file is ODC005: not read, so not in the plan. While
+    ODC005 runs as an error it is held, a failure naming it, so stale removal keeps what the contract published."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    _, removed = repo.deploy("first")
+    assert removed == []
+    moved = "domains/ads/teamx/contracts/orders.yaml"
+    (repo.root / moved).parent.mkdir(parents=True)
+    repo.commit({"contracts/orders.yaml": None, moved: _classified()})
+    source, removed = repo.deploy("second")
+    assert _failures(source)["Data contract not published"] == [moved]
+    (failure,) = [
+        f for f in source.report.failures if f.title == "Data contract not published"
+    ]
+    assert "ctx check holds it back (ODC005)" in failure.message
+    assert removed == []

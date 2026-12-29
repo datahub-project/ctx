@@ -27,6 +27,38 @@
       "path": "domains/sales/contracts/accounts.yaml"
     }
   ],
+  "contracts_held": [
+    {
+      "path": "domains/engagement/contracts/notes.yaml",
+      "rules": [
+        "ODC001"
+      ]
+    },
+    {
+      "path": "domains/sales/contracts/broken.yaml",
+      "rules": [
+        "ODC003"
+      ]
+    },
+    {
+      "path": "domains/sales/contracts/copy-of-accounts.yaml",
+      "rules": [
+        "ODC004"
+      ]
+    },
+    {
+      "path": "domains/sales/contracts/future.yaml",
+      "rules": [
+        "ODC002"
+      ]
+    },
+    {
+      "path": "domains/sales/teamx/contracts/leads.yaml",
+      "rules": [
+        "ODC005"
+      ]
+    }
+  ],
   "docs": {
     "domains/engagement/decisions/session-timeout.md": {
       "domain": null,
@@ -650,6 +682,7 @@
     "contract in domains/sales/contracts/broken.yaml (ctx check: ODC003)",
     "contract in domains/sales/contracts/copy-of-accounts.yaml (ctx check: ODC004)",
     "contract in domains/sales/contracts/future.yaml (ctx check: ODC002)",
+    "contract in domains/sales/teamx/contracts/leads.yaml (ctx check: ODC005)",
     "domain:engagement (no DataHub domain in .ctx/datahub.yaml; ctx reconcile --write links it)",
     "domain:sales (no DataHub domain in .ctx/datahub.yaml; ctx reconcile --write links it)"
   ]

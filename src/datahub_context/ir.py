@@ -79,6 +79,9 @@ class Resolve:
     unresolved: Callable[[str], None]
     # Resolves table names on any platform, with the repo's `sync.table_case` (`tables.StaticResolver`).
     tables: Any = None
+    # A file ctx check holds back (its path from the git repo root, and the rules that do): the target keeps what
+    # it published from the file before rather than remove it.
+    held: Callable[[str, list[str]], None] | None = None
 
 
 # A tuple URN's separators, which DataHub's UrnEncoder percent-encodes inside a part.

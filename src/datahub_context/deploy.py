@@ -669,6 +669,8 @@ def plan(
             ]
         return sorted({u for u in out if u})
 
+    # Each contract file ctx check holds back, and the rules that do.
+    held: dict[str, list[str]] = {}
     # What the standards say, as nodes in DataHub's model (`ir`); each standard asks this target what its
     # references name.
     at = Resolve(
@@ -686,6 +688,7 @@ def plan(
         owners_written=note_owners,
         unresolved=unresolved.add,
         tables=tables,
+        held=held.__setitem__,
     )
     documents: list[Node] = []
     # Each contract file (from the git repo root) and the logical datasets DataHub's `odcs` source builds from it.
@@ -943,15 +946,13 @@ def plan(
         # Skills this run cannot publish (a broken SKILL.md): kept in the state, so stale removal leaves them be.
         skills["skills_kept"] = kept_skills
     # Only where there are some: a repo without contracts plans as before.
-    odcs = (
-        {
-            "contracts": [
-                {"path": p, "datasets": sorted(contracts[p])} for p in sorted(contracts)
-            ]
-        }
-        if contracts
-        else {}
-    )
+    odcs: dict[str, Any] = {}
+    if contracts:
+        odcs["contracts"] = [
+            {"path": p, "datasets": sorted(contracts[p])} for p in sorted(contracts)
+        ]
+    if held:
+        odcs["contracts_held"] = [{"path": p, "rules": held[p]} for p in sorted(held)]
     return {
         **odcs,
         **skills,
@@ -2316,7 +2317,18 @@ def _source_class() -> Any:
             """Each contract the plan lists, through DataHub's `odcs` source's own loop, as the files are at the
             deployed commit: the logical datasets, their schemas and assertions, the data contracts, then the
             source's end-of-run steps. What the source reports (a value it could not map, an owner it could not
-            resolve) is reported here, and a contract it published nothing for is a failure."""
+            resolve) is reported here, and a contract it published nothing for is a failure.
+
+            So is a contract ctx check holds back: what earlier deploys published from it (its logical datasets,
+            assertions and data contracts) is in their state, and with no failure stale removal would soft-delete
+            it. A failure skips stale removal, so that stays until the contract passes again."""
+            for one in self.graph.get("contracts_held") or []:
+                self.report.failure(
+                    title="Data contract not published",
+                    message=f"ctx check holds it back ({', '.join(one['rules'])}); what earlier deploys published "
+                    "for it stays until it passes",
+                    context=one["path"],
+                )
             contracts = self.graph.get("contracts") or []
             if not contracts:
                 return
