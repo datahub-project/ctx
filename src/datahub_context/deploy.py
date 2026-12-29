@@ -46,6 +46,7 @@ from datahub_context import (
     contract_urns,
     deploy_mode,
     deploy_token,
+    gitrun,
     standard,
     starters,
 )
@@ -745,7 +746,7 @@ def plan(
 
     def show(commit: str, path: str) -> str | None:
         try:
-            return repo.git("show", f"{commit}:{path}")
+            return repo.git(*gitrun.EXACT_PATH, "show", f"{commit}:{path}")
         except subprocess.CalledProcessError:
             return None
 
@@ -1526,12 +1527,7 @@ class LocalGitClient:
         self.index_file_paths: set[str] = set()
 
     def _git(self, *args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", self.repo_path, *args],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        return gitrun.run(["-C", self.repo_path, *args]).stdout
 
     def list_matching_files(
         self, owner_repo: str, branch: str, path_prefix: str, extensions: list[str]
@@ -1575,7 +1571,7 @@ class LocalGitClient:
 
     def show(self, ref: str, file_path: str) -> str | None:
         try:
-            return self._git("show", f"{ref}:{file_path}")
+            return self._git(*gitrun.EXACT_PATH, "show", f"{ref}:{file_path}")
         except subprocess.CalledProcessError:
             return None
 

@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from datahub_context import codeowners
+from datahub_context import codeowners, gitrun
 from datahub_context import eval_format as ef
 from datahub_context import eval_version as ev
 from datahub_context.answer import visible
@@ -57,12 +57,7 @@ class Git:
         self.repo = repo
 
     def __call__(self, *args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", str(self.repo), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        return gitrun.run(["-C", str(self.repo), *args]).stdout
 
     def show(self, ref: str, path: str) -> str | None:
         try:

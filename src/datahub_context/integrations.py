@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 import requests
 import yaml
 
+from datahub_context import gitrun
 from datahub_context.output import Protection, ProtectionPart
 from datahub_context.scaffold import Domain, slugify
 
@@ -278,8 +279,12 @@ def datahub_domains(url: str, token: str) -> list[Domain]:
 
 
 def _run(cmd: list[str], cwd: Path | None = None, input_text: str | None = None) -> str:
-    r = subprocess.run(
-        cmd, cwd=cwd, input=input_text, capture_output=True, text=True, check=False
+    r = (
+        gitrun.run(cmd[1:], cwd=cwd, input=input_text, check=False)
+        if cmd[0] == "git"
+        else subprocess.run(
+            cmd, cwd=cwd, input=input_text, capture_output=True, text=True, check=False
+        )
     )
     if r.returncode:
         raise RuntimeError(f"`{' '.join(cmd[:3])} …` failed: {r.stderr.strip()[:400]}")
@@ -291,9 +296,7 @@ CTX_COMMIT = "(ctx init)"  # the end of every commit subject init writes; how ct
 
 def _git(target: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """git without raising: for questions whose answer is the exit code."""
-    return subprocess.run(
-        ["git", *args], cwd=target, capture_output=True, text=True, check=False
-    )
+    return gitrun.run(args, cwd=target, check=False)
 
 
 def git_init_and_commit(

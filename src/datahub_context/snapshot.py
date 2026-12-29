@@ -10,13 +10,14 @@ never touched."""
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+
+from datahub_context import gitrun
 
 PREFIX = "ctx-import/"
 LISTING = "index.md"
@@ -95,10 +96,11 @@ def git(
 ) -> str:
     """Run git in `repo`; raise GitError, with git's message, on an exit code not in `ok`. `config`: `key=value`
     settings for this run only (`git -c`)."""
-    r = subprocess.run(
-        ["git", "-C", str(repo), *(a for c in config for a in ("-c", c)), *args],
+    r = gitrun.run(
+        ["-C", str(repo), *(a for c in config for a in ("-c", c)), *args],
         input=stdin,
-        capture_output=True,
+        text=False,
+        check=False,
         env={**os.environ, **env} if env else None,
     )
     if r.returncode not in ok:
@@ -120,9 +122,8 @@ def exists(repo: Path, rev: str) -> str | None:
 def ancestor(repo: Path, old: str, new: str) -> bool:
     """`old` is an ancestor of `new` (or is `new`)."""
     return (
-        subprocess.run(
-            ["git", "-C", str(repo), "merge-base", "--is-ancestor", old, new],
-            capture_output=True,
+        gitrun.run(
+            ["-C", str(repo), "merge-base", "--is-ancestor", old, new], check=False
         ).returncode
         == 0
     )
@@ -130,9 +131,9 @@ def ancestor(repo: Path, old: str, new: str) -> bool:
 
 def has_file(repo: Path, rev: str, path: str) -> bool:
     return (
-        subprocess.run(
-            ["git", "-C", str(repo), "cat-file", "-e", f"{rev}:{path}"],
-            capture_output=True,
+        gitrun.run(
+            ["-C", str(repo), *gitrun.EXACT_PATH, "cat-file", "-e", f"{rev}:{path}"],
+            check=False,
         ).returncode
         == 0
     )
@@ -163,9 +164,8 @@ def start(repo: Path, name: str, base: str | None) -> Start:
     local = exists(repo, f"refs/heads/{branch}")
     remote = None
     if "origin" in git(repo, "remote").split():
-        r = subprocess.run(
+        r = gitrun.run(
             [
-                "git",
                 "-C",
                 str(repo),
                 "fetch",
@@ -173,8 +173,7 @@ def start(repo: Path, name: str, base: str | None) -> Start:
                 "origin",
                 f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
             ],
-            capture_output=True,
-            text=True,
+            check=False,
             env={
                 **os.environ,
                 "LC_ALL": "C",
@@ -224,10 +223,11 @@ def texts(repo: Path, rev: str, prefix: str) -> dict[str, str]:
             blobs.append((meta.split()[2], path.removeprefix(prefix)))
     if not blobs:
         return {}
-    r = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "--batch"],
+    r = gitrun.run(
+        ["-C", str(repo), "cat-file", "--batch"],
         input="".join(f"{oid}\n" for oid, _ in blobs).encode(),
-        capture_output=True,
+        text=False,
+        check=False,
     )
     if r.returncode != 0:
         raise GitError(
@@ -372,9 +372,8 @@ def changes(repo: Path, old: str, new: str, prefix: str) -> Changes:
 def conflicts(repo: Path, into: str, commit: str, prefix: str) -> list[str] | None:
     """The files that conflict when `commit` is merged into `into` (git merge-tree, which writes no ref, index or
     work tree). None when this git cannot say (merge-tree --write-tree needs git 2.38)."""
-    r = subprocess.run(
+    r = gitrun.run(
         [
-            "git",
             "-C",
             str(repo),
             "merge-tree",
@@ -385,8 +384,7 @@ def conflicts(repo: Path, into: str, commit: str, prefix: str) -> list[str] | No
             into,
             commit,
         ],
-        capture_output=True,
-        text=True,
+        check=False,
     )
     if r.returncode not in (0, 1):
         return None

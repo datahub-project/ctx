@@ -12,18 +12,16 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from datahub_context import gitrun
+
 
 def cache_dir() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ctx"
 
 
 def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={**os.environ, **(env or {})},
+    return gitrun.run(
+        ["-C", str(repo), *args], env={**os.environ, **(env or {})}
     ).stdout.strip()
 
 

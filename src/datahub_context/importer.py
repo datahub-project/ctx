@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from datahub_context import eval_version as ev
+from datahub_context import gitrun
 from datahub_context.datahub import (
     ANCHOR_SUBTYPE,
     DataHub,
@@ -458,13 +459,7 @@ def _walk(
 def _git_out(checkout: Path, *args: str, stdin: str | None = None) -> str | None:
     """git's stdout in `checkout`, or None when it fails."""
     try:
-        return subprocess.run(
-            ["git", "-C", str(checkout), *args],
-            capture_output=True,
-            text=True,
-            check=True,
-            input=stdin,
-        ).stdout
+        return gitrun.run(["-C", str(checkout), *args], input=stdin).stdout
     except (subprocess.CalledProcessError, OSError):
         return None
 
@@ -615,12 +610,7 @@ def import_git_guides(
     src = guides_source(checkout, guides_dir)
     top = checkout.resolve()
     try:
-        subprocess.run(
-            ["git", "-C", str(checkout), "rev-parse", "--short=7", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        gitrun.run(["-C", str(checkout), "rev-parse", "--short=7", "HEAD"])
     except subprocess.CalledProcessError as e:
         raise ValueError(
             f"--from {checkout}: not a git checkout with a commit; migrated_from records the "
