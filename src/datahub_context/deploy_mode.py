@@ -33,6 +33,8 @@ EXPLICIT_DRY_RUN = "Not published: this was a dry run (`ctx deploy --dry-run`)."
 PUBLISHED = "Published: DataHub now has the pages and evals listed above."
 # ctx doctor and ctx status, for a repo in dry_run.
 STATUS_NOTE = "merges dry-run; set deploy: merge to publish"
+# `--check` when merges only dry-run and DataHub holds none of the repo's pages. The drift workflow in existing repos
+# matches this text exactly: keep it as it is.
 NOTHING_TO_COMPARE = "deploy is dry_run: nothing is published, nothing to compare"
 HAND_RUN_NOTE = "ctx.yaml says deploy: dry_run, so merges to main only dry-run; this run was asked to publish, so it does"
 NOT_A_MAPPING = (

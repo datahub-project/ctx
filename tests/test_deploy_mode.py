@@ -223,16 +223,21 @@ def test_a_merge_under_dry_run_before_the_secrets_are_set_still_passes(
     assert r.exit_code == 3
 
 
-def test_the_drift_check_under_dry_run_has_nothing_to_compare(tmp_path):
+def test_the_drift_check_under_dry_run_asks_datahub_what_was_published(
+    monkeypatch, tmp_path
+):
+    """Pages can be published by hand under dry_run, so the check reads DataHub: without credentials it cannot
+    say, which is exit 3, never "nothing to compare"."""
     root = _cli_repo(tmp_path)
     _set_deploy(root, "dry_run")
-    # No credentials and no DataHub: it never reads one, so the hourly issue is never opened.
+
+    def no_credentials(*_a):
+        raise RuntimeError("no DATAHUB_GMS_URL")
+
+    monkeypatch.setattr(integrations, "datahub_credentials", no_credentials)
     r = CliRunner().invoke(main, ["deploy", "--repo", str(root), "--check"])
-    assert r.exit_code == 0 and dm.NOTHING_TO_COMPARE in r.output
-    r = CliRunner().invoke(main, ["deploy", "--repo", str(root), "--check", "--json"])
-    doc = json.loads(r.stdout)
-    assert doc["ok"] and doc["check"] and doc["published"] is False
-    assert doc["deploy_mode"] == "dry_run" and doc["warning"] == dm.NOTHING_TO_COMPARE
+    assert r.exit_code == 3, r.output
+    assert dm.NOTHING_TO_COMPARE not in r.output
 
 
 def test_job_summary_lists_pages_owners_and_ends_with_the_closing_line():

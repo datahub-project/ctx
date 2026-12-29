@@ -578,6 +578,8 @@ class _Graph:
         if urn != self.urn:
             return None
         if aspect_class.__name__ == "DocumentInfoClass":
+            if isinstance(self.info, Exception):
+                raise self.info
             return self.info
         return self.aspects.get(aspect_class.__name__)
 
@@ -810,6 +812,23 @@ def test_an_unchanged_page_whose_tags_changed_in_datahub_is_rewritten(clone, tmp
     assert source.drift.added_in_datahub == {
         "shared/routing/decks.md": {"tags": ["urn:li:tag:billing"]}
     }
+
+
+def test_the_comparison_counts_the_pages_datahub_holds(clone, tmp_path):
+    """What `--check` under deploy: dry_run decides on: a page DataHub has a document for counts; one it has not
+    published does not."""
+    pytest.importorskip(
+        "datahub.ingestion.source.github_documents.github_documents_source"
+    )
+    published = _info(TITLE, BODY, ctx_published_hash=dp.published_hash(TITLE, BODY))
+    source, _ = _run_against(clone, tmp_path, published)
+    assert source.drift.in_datahub == 1
+    source, _ = _run_against(clone, tmp_path, None)
+    assert source.drift.in_datahub == 0
+    # DataHub would not return the document: not counted, and listed so a check does not call it in sync.
+    source, _ = _run_against(clone, tmp_path, TimeoutError("read timed out"))
+    assert source.drift.in_datahub == 0
+    assert source.drift.unreadable == ["shared/routing/decks.md"]
 
 
 def test_values_added_in_datahub_are_listed_on_a_changed_page_too(clone, tmp_path):

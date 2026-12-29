@@ -6502,6 +6502,15 @@ def _drift_markdown(
             f"Could not tell for {len(drift.no_baseline)} pages (published before this check, and their deployed "
             "commit is not in this clone).",
         ]
+    if drift.unreadable:
+        shown = ", ".join(dd.code(p) for p in drift.unreadable[:20])
+        more = len(drift.unreadable) - 20
+        n = len(drift.unreadable)
+        intro += [
+            "",
+            f"Could not read {n} page{'' if n == 1 else 's'} from DataHub, so {'it was' if n == 1 else 'they were'} "
+            f"not compared: {shown}" + (f" and {more} more" if more > 0 else "") + ".",
+        ]
     run = [
         os.environ.get(k, "")
         for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
@@ -6712,7 +6721,8 @@ def deploy(**kwargs: Any) -> None:
     body to the file CTX_DRIFT_ISSUE names, when set.
     ctx.yaml `deploy` on the datahub target says what a merge to main does: `dry_run` (what ctx init writes)
     previews, writing a job summary of what would publish; `merge` publishes. --on-merge (the deploy workflow's)
-    follows it; run by hand without it, ctx deploy publishes. Under dry_run, --check has nothing to compare.
+    follows it; run by hand without it, ctx deploy publishes. Under dry_run, --check compares the pages DataHub
+    holds (published by hand), and has nothing to compare only when it holds none.
     ctx.yaml `lifecycle` decides which pages publish (one held back is published as UNPUBLISHED, and again
     once it qualifies) and, on DataHub Cloud, certifies a page whose human `verified` stamp covers its current
     text (`human:<DataHub user id>`; the token needs Certify on documents), and says why for each stamped page it
@@ -6998,23 +7008,6 @@ def _deploy(
     if bad_write_back:
         raise click.UsageError(f"ctx.yaml {'; '.join(bad_write_back)}")
     deploy_mode = dm.mode(target)
-    if check_only and deploy_mode == dm.DRY_RUN:
-        # Merges publish nothing, so DataHub has nothing of the repo's to differ from: no drift issue.
-        if as_json:
-            click.echo(
-                output.envelope(
-                    "deploy",
-                    True,
-                    check=True,
-                    deploy_mode=deploy_mode,
-                    published=False,
-                    warning=dm.NOTHING_TO_COMPARE,
-                    next=[],
-                )
-            )
-        else:
-            click.echo(f"✓ {dm.NOTHING_TO_COMPARE}")
-        raise SystemExit(output.EXIT_OK)
     # Only the merge run follows the setting; asked by hand (or with publish checked), the deploy publishes.
     by_setting = on_merge and deploy_mode == dm.DRY_RUN and not dry_run
     if by_setting:
@@ -7367,6 +7360,44 @@ def _deploy(
     records_written = max(sink_report.total_records_written, writes.written)
     write_failures = max(len(sink_report.failures), len(writes.errors))
     failed = bool(pipeline.has_failures()) or bool(writes.errors)
+    # A page DataHub would not return was not compared. A check that found drift elsewhere still reports it (exit 1),
+    # naming these pages; one that found none cannot say DataHub matches (exit 3, below). A deploy leaves the page
+    # to the source's own change detection.
+    pages_unread = (
+        f"could not read {len(drift.unreadable)} page(s) from DataHub, so they were not compared: "
+        + ", ".join(drift.unreadable[:5])
+        + (
+            f" and {len(drift.unreadable) - 5} more"
+            if len(drift.unreadable) > 5
+            else ""
+        )
+        if check_only and drift.unreadable
+        else None
+    )
+    if (
+        check_only
+        and deploy_mode == dm.DRY_RUN
+        and not failed
+        and not drift.in_datahub
+        and not drift.unreadable
+    ):
+        # Merges only dry-run and DataHub holds none of the repo's pages: nothing of the repo's to differ from, so
+        # no drift issue. A page published by hand under dry_run is compared like any other.
+        if as_json:
+            click.echo(
+                output.envelope(
+                    "deploy",
+                    True,
+                    check=True,
+                    deploy_mode=deploy_mode,
+                    published=False,
+                    warning=dm.NOTHING_TO_COMPARE,
+                    next=[],
+                )
+            )
+        else:
+            click.echo(f"✓ {dm.NOTHING_TO_COMPARE}")
+        raise SystemExit(output.EXIT_OK)
     certs = getattr(pipeline.source, "certifications", None)
     cert_mcps: list[Any] = []
     if certs is not None:
@@ -7603,6 +7634,8 @@ def _deploy(
         # Each page with owners added in DataHub: where its owners come from (its frontmatter, or CODEOWNERS).
         "owners_from": getattr(drift, "owners_from", {}),
         "not_deployed": drift.not_deployed if check_only else [],
+        # Pages whose document DataHub would not return: not compared.
+        "unreadable": drift.unreadable if check_only else [],
         # Edited in DataHub, and the file now says the same: no longer drift; the next deploy records it.
         "matches": list(getattr(drift, "matches", [])),
         # §5.8, from the deploy hook that publishes evals: eval path to the fields DataHub differs on, and the
@@ -7670,6 +7703,10 @@ def _deploy(
         if failed or (check_only and drifted)
         else output.EXIT_OK
     )
+    unread_failed = bool(pages_unread) and code == output.EXIT_OK
+    if unread_failed:
+        # Nothing found, but these pages were not compared: the check did not finish.
+        failed, code = True, output.EXIT_ENV
     kept_note = (
         f"kept, changed in DataHub and different from the repo: {len(drift.kept)}. DataHub shows what the repo "
         "does not have: copy the change into the repo, or deploy without --keep to replace it"
@@ -7681,6 +7718,8 @@ def _deploy(
         401: "DataHub did not accept the token (401): check DATAHUB_GMS_TOKEN",
         403: _refused(errors, owner_repo),
     }.get(status or 0)
+    if unread_failed and not cause:
+        cause = pages_unread
     if failed and not cause and "okfProperties" in errors:
         cause = (
             f"this DataHub has no okfProperties aspect: OKF publishing needs {OKF_SERVERS}. Upgrade it, "
@@ -7826,6 +7865,8 @@ def _deploy(
                 _print_diff(page_diffs, in_ci)
             else:
                 click.echo("  ctx deploy --check --diff shows what differs.", err=True)
+        if pages_unread and cause != pages_unread:
+            click.echo(f"  ! {pages_unread}", err=True)
         for path in getattr(drift, "matches", []):
             click.echo(f"  {path}: matches DataHub; the next ctx deploy records it")
         if drift.not_deployed:

@@ -856,9 +856,9 @@ evals, a token that may not read them) is listed as `evals not compared: <why>`.
 its fields (DataHub's values shown only where `drift_diff` allows, as for a page). With `--diff`, or in GitHub
 Actions, `edited_in_datahub.diff` carries each eval's entry beside the pages', marked `eval: true`. A hook that
 fails during `--check` is a check that could not finish: exit 3. `--check` compares the evals only when the target
-publishes them: with `evals: false`, or under `deploy: dry_run` (which compares nothing, §7.7), it compares none,
-since a deploy would write none and DataHub's evals carry no marker to tell an edit made there from a change in
-the repo.
+publishes them: with `evals: false`, or under `deploy: dry_run` while DataHub holds none of the repo's pages
+(§7.7), it compares none, since no deploy has written any and DataHub's evals carry no marker to tell an edit made
+there from a change in the repo.
 
 `write_back` brings edits made in DataHub back to git for pages (§7.7), not for evals.
 
@@ -1513,9 +1513,12 @@ run under `dry_run`. A deploy without `--on-merge` (a person running it, or the 
 `publish` input checked) publishes whatever the setting says, with a one-line note under `dry_run`; the
 workflow run by hand with `publish` unchecked is a dry run (`--dry-run`), whatever the setting says. In GitHub
 Actions (`GITHUB_ACTIONS=true`) a dry run without credentials, either kind, lists the pages from the repo alone and
-passes; elsewhere `--dry-run` without credentials exits 3. `--check` under `dry_run` compares nothing and exits 0
-("deploy is dry_run: nothing is published, nothing to compare"); the hourly drift workflow sees that line and
-neither opens nor closes its issue. `ctx doctor` and `ctx status` say when merges only dry-run, and say an invalid
+passes; elsewhere `--dry-run` without credentials exits 3. `--check` under `dry_run` reads DataHub as under
+`merge`: a page published by hand, or under `merge` before the repo switched back, is compared like any other, and
+an edit made in DataHub is drift (exit 1). Only when DataHub holds none of the repo's pages does it exit 0 with
+"deploy is dry_run: nothing is published, nothing to compare"; the hourly drift workflow sees that line and
+neither opens nor closes its issue. A check that could not read DataHub, and found no drift, exits 3, as under
+`merge`, never with that line. `ctx doctor` and `ctx status` say when merges only dry-run, and say an invalid
 value is invalid (DPL002); doctor still checks every privilege, since merges need them once the repo sets `merge`.
 
 **`push`** runs DataHub's own GitHub documents source (`github-documents`, from `acryl-datahub`, extra
@@ -1779,6 +1782,10 @@ ctx deploy records it" and does not count it as a difference. When the recorded 
    refreshes it, unless the datahub target sets `drift_check: false`. A retired or moved repo (§6.1) publishes
    nothing, so `--check` compares nothing and exits 0; it does not plan retiring superseded copies either. A page
    changed in the repo and not deployed yet is listed (`not_deployed`), not counted: it is not a change in DataHub.
+   A page whose document DataHub would not return (a timeout, a refusal) is not compared: the check lists it
+   (`edited_in_datahub.unreadable`) and names it. With drift found elsewhere it still exits 1, so the drift issue
+   opens; with none it cannot say DataHub matches, and exits 3. A deploy leaves such a page to the source's own
+   change detection.
    Tags, owners and terms count as changed in DataHub only on a page whose file did not change (a changed file is
    rewritten anyway, and the difference may be the repo's own); values added in DataHub are listed on every page.
    A key with an entry that does not resolve is not reported for values the file dropped, since the import removes

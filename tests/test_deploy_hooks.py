@@ -14,6 +14,7 @@ from click.testing import CliRunner
 
 from datahub_context import deploy as dp
 from datahub_context import deploy_hooks as dh
+from datahub_context import deploy_mode as dm
 from datahub_context import lifecycle as lc
 from datahub_context import plugins as pl
 from datahub_context import write_back as wb
@@ -279,9 +280,10 @@ def _deploy(
     recipes=None,
     ci=False,
     chatter=None,
+    drift=None,
 ):
     """`ctx deploy` with the pipeline faked; returns the result and whether the pipeline ran. `recipes` collects
-    the recipe each pipeline was created with; `ci`: in GitHub Actions."""
+    the recipe each pipeline was created with; `ci`: in GitHub Actions; `drift`: what the comparison found."""
     pytest.importorskip("datahub.ingestion.run.pipeline")
     import datahub.ingestion.graph.client as client
     import datahub.ingestion.run.pipeline as pipeline
@@ -296,7 +298,9 @@ def _deploy(
         files_skipped=0,
     )
     source = SimpleNamespace(
-        get_report=lambda: report, drift=dp.Drift(), lifecycle=lc.Report()
+        get_report=lambda: report,
+        drift=drift if drift is not None else dp.Drift(),
+        lifecycle=lc.Report(),
     )
     sink = SimpleNamespace(
         get_report=lambda: SimpleNamespace(
@@ -332,6 +336,137 @@ def _deploy(
     extra = ["--root", root_opt] if root_opt else []
     r = CliRunner().invoke(main, ["deploy", "--repo", str(root), *extra, *args])
     return r, ran, graph
+
+
+DRY_RUN = "{okf: true, deploy: dry_run}"
+
+
+def test_a_check_under_dry_run_with_none_of_the_repos_pages_in_datahub_has_nothing_to_compare(
+    monkeypatch, tmp_path, hooks
+):
+    r, ran, _ = _deploy(monkeypatch, _repo(tmp_path, DRY_RUN), "--check")
+    assert r.exit_code == 0 and ran, r.output
+    assert dm.NOTHING_TO_COMPARE in r.output  # the drift workflow matches this line
+    r, _, _ = _deploy(monkeypatch, _repo(tmp_path / "j", DRY_RUN), "--check", "--json")
+    doc = json.loads(r.stdout)
+    assert doc["ok"] and doc["check"] and doc["published"] is False
+    assert doc["deploy_mode"] == "dry_run" and doc["warning"] == dm.NOTHING_TO_COMPARE
+
+
+def test_a_check_under_dry_run_compares_pages_published_by_hand(
+    monkeypatch, tmp_path, hooks
+):
+    """Merges only dry-run, but a person ran ctx deploy: DataHub has the pages, so an edit there is drift."""
+    edited = dp.Drift(in_datahub=1, overwritten=["shared/guides/g.md"])
+    edited.details["shared/guides/g.md"] = {"fields": ["tags"]}
+    r, _, _ = _deploy(
+        monkeypatch, _repo(tmp_path, DRY_RUN), "--check", "--json", drift=edited
+    )
+    assert r.exit_code == 1, r.output
+    doc = json.loads(r.stdout)
+    assert doc["edited_in_datahub"]["overwritten"] == ["shared/guides/g.md"]
+    assert doc.get("warning") != dm.NOTHING_TO_COMPARE
+    # In sync: the check passes, and says it compared.
+    r, _, _ = _deploy(
+        monkeypatch,
+        _repo(tmp_path / "s", DRY_RUN),
+        "--check",
+        drift=dp.Drift(in_datahub=1),
+    )
+    assert r.exit_code == 0 and dm.NOTHING_TO_COMPARE not in r.output, r.output
+
+
+def test_a_check_under_dry_run_that_could_not_read_datahub_never_says_nothing_to_compare(
+    monkeypatch, tmp_path, hooks
+):
+    r, _, _ = _deploy(monkeypatch, _repo(tmp_path, DRY_RUN), "--check", failures=True)
+    assert r.exit_code == 3, r.output
+    assert dm.NOTHING_TO_COMPARE not in r.output
+
+
+@pytest.mark.parametrize("target", [DRY_RUN, "{okf: true, deploy: merge}"])
+def test_a_check_that_could_not_read_a_page_did_not_finish(
+    monkeypatch, tmp_path, hooks, target
+):
+    """A page whose document DataHub would not return was not compared. With nothing else found the check exits 3
+    and names it: never "nothing to compare" or in sync."""
+    unread = dp.Drift(unreadable=["shared/guides/g.md"])
+    r, _, _ = _deploy(monkeypatch, _repo(tmp_path, target), "--check", drift=unread)
+    assert r.exit_code == 3, r.output
+    assert (
+        "could not read 1 page(s) from DataHub" in r.output
+        and "shared/guides/g.md" in r.output
+    )
+    assert dm.NOTHING_TO_COMPARE not in r.output
+    unread = dp.Drift(unreadable=["shared/guides/g.md"])
+    r, _, _ = _deploy(
+        monkeypatch, _repo(tmp_path / "j", target), "--check", "--json", drift=unread
+    )
+    doc = json.loads(r.stdout)
+    assert r.exit_code == 3 and not doc["ok"]
+    assert doc["edited_in_datahub"]["unreadable"] == ["shared/guides/g.md"]
+
+
+@pytest.mark.parametrize("target", [DRY_RUN, "{okf: true, deploy: merge}"])
+def test_drift_found_is_reported_even_when_another_page_could_not_be_read(
+    monkeypatch, tmp_path, hooks, target
+):
+    """One page failing every hour must not keep the drift issue from opening for the others: exit 1, with the
+    unread page named."""
+    found = dp.Drift(
+        in_datahub=1,
+        overwritten=["shared/guides/g.md"],
+        unreadable=["shared/guides/h.md"],
+    )
+    found.details["shared/guides/g.md"] = {"fields": ["tags"]}
+    r, _, _ = _deploy(monkeypatch, _repo(tmp_path, target), "--check", drift=found)
+    assert r.exit_code == 1, r.output
+    assert "shared/guides/g.md" in r.output
+    assert (
+        "could not read 1 page(s) from DataHub" in r.output
+        and "shared/guides/h.md" in r.output
+    )
+    found = dp.Drift(
+        in_datahub=1,
+        overwritten=["shared/guides/g.md"],
+        unreadable=["shared/guides/h.md"],
+    )
+    found.details["shared/guides/g.md"] = {"fields": ["tags"]}
+    r, _, _ = _deploy(
+        monkeypatch, _repo(tmp_path / "j", target), "--check", "--json", drift=found
+    )
+    doc = json.loads(r.stdout)
+    assert r.exit_code == 1 and doc["ok"] is False and not doc.get("error")
+    assert doc["edited_in_datahub"]["unreadable"] == ["shared/guides/h.md"]
+
+
+def test_a_hook_failure_does_not_hide_the_pages_the_check_could_not_read(
+    monkeypatch, tmp_path, hooks
+):
+    class BrokenEvals(EvalRecorder):
+        name = "broken-evals"
+
+        def run(self, ctx):
+            raise RuntimeError("server said no")
+
+    hooks.append(EP("broken-evals", BrokenEvals))
+    unread = dp.Drift(unreadable=["shared/guides/g.md"])
+    r, _, _ = _deploy(monkeypatch, _eval_repo(tmp_path), "--check", drift=unread)
+    assert r.exit_code == 3, r.output
+    assert "deploy hook broken-evals" in r.output
+    assert "! could not read 1 page(s) from DataHub" in r.output
+
+
+def test_the_check_names_five_unread_pages_and_counts_the_rest(
+    monkeypatch, tmp_path, hooks
+):
+    pages = [f"shared/guides/p{i}.md" for i in range(7)]
+    r, _, _ = _deploy(
+        monkeypatch, _repo(tmp_path), "--check", drift=dp.Drift(unreadable=pages)
+    )
+    assert r.exit_code == 3, r.output
+    assert "could not read 7 page(s)" in r.output and "p4.md and 2 more" in r.output
+    assert "p5.md" not in r.output
 
 
 def test_write_back_without_a_hook_fails_before_anything_is_written(

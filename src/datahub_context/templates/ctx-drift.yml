@@ -7,8 +7,8 @@ name: ctx drift
 # the repo's version back (git wins); to keep a change made in DataHub, put it in the repo. The issue shows what
 # differs, page by page (`ctx deploy --check --diff` shows the same locally); DataHub's text and values only in a
 # private repo, unless `drift_diff: always` on the datahub target says to show them anyway.
-# Under `deploy: dry_run` in ctx.yaml nothing is published, so the check has nothing to compare: it passes and
-# leaves the issue as it is (neither opened nor closed).
+# Under `deploy: dry_run` in ctx.yaml merges publish nothing. Until DataHub holds any of the repo's pages (published
+# by hand), the check has nothing to compare: it passes and leaves the issue as it is (neither opened nor closed).
 # Needs the same secrets and variables as ctx-deploy.yml; until DATAHUB_GMS_URL is set it does nothing. To turn it
 # off, delete this file and set `drift_check: false` on the datahub target in ctx.yaml (ctx upgrade then leaves it out).
 # It also checks the repo's ctx tooling (workflows, agent files, profile pins) against the ctx it installs, the newest
