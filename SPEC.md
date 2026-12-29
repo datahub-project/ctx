@@ -185,7 +185,7 @@ Rules for ctx itself:
 | `sync.table_case` | no | `lower` or `keep`: how a table name is cased in its dataset URN, for a warehouse whose DataHub connector is set otherwise than its default (§7.7, table names). Without it, the platform's default. |
 | `vocabulary` | no | Preferred terms for agent-written lines (`verbs`, `terms`: preferred word to the words to avoid). |
 | `rules` | yes | Which rules `ctx check` and `ctx test` report (§7.6): `extends`, `select`, `ignore`, `severity`. Absent: the default preset. |
-| `publish.targets` | no | Where `ctx deploy` publishes: `datahub` (§7.7), with its settings: `deploy` (what a merge to main does: `dry_run`, which `ctx init` writes, or `merge`, the default), `okf`, `import_mode`, `parent`, `write_back`, `evals` (on by default: publish the evals as DataHub Cloud's hosted evals, §5.6), `drift_check`, `drift_diff` (what the drift issue may show of DataHub's text: `private_only`, the default, `always` or `never`), `related_asset_types`, `metric_platform`, `contract_envs` (each data contract `servers[].environment` to the DataHub env its tables are under, §4.6). |
+| `publish.targets` | no | Where `ctx deploy` publishes: `datahub` (§7.7), with its settings: `deploy` (what a merge to main does: `dry_run`, which `ctx init` writes, or `merge`, the default), `okf`, `import_mode`, `parent`, `write_back`, `evals` (on by default: publish the evals as DataHub Cloud's hosted evals, §5.6), `drift_check`, `drift_diff` (what the drift issue may show of DataHub's text: `private_only`, the default, `always` or `never`), `related_asset_types`, `metric_platform`, `contract_envs` (each data contract `servers[].environment` to the DataHub env its tables are under, §4.6), `contract_urns` (how widely data contract ids are unique: `repo`, the default, or `id`, §4.6). |
 | `lifecycle`, `domains.<d>.lifecycle` | no | What a page with no `status` means, which pages `ctx deploy` publishes, and when a page is certified (`certification.requires`, §7.9). |
 | `owners.map` | no | Each CODEOWNERS entry (`@org/team`, `@user`, an email; case ignored) mapped to the DataHub user or group URN it names, for an entry the lookup by name cannot settle (§7.8). |
 | `test.max_evals` | no | How many affected evals `ctx test` runs, the highest ranked (§8.1 step 2): a whole number of at least 1, default 6 (anything else counts as unset). Read at the merge base, so a change cannot raise its own cap. `--max-evals` and `--all-evals` override it. |
@@ -416,6 +416,10 @@ warning.
   the schema requires it.
 - Each contract has its own `id` (ODC004): DataHub names each `schema[]` entry's logical dataset
   `<id>.<schema name>`. Ids that differ only in spaces around them are one id.
+- No two of a contract's `schema[]` entries share a name as DataHub writes it in the dataset's URN (with `,`, `(`
+  and `)` percent-encoded, so `a,b` and `a%2Cb` are one name; spaces count), which would be one logical dataset, or
+  a key (the entry's `id`, else its `name`, spaces around it ignored), which would be one data contract (ODC008). So
+  an entry whose `id` is another entry's `name` is ODC008 too.
 - A YAML file in any other `contracts/` folder, such as a team folder inside a domain that `ctx.yaml` does not
   declare (`domains/ads/teamx/contracts/`), is not read as a contract, so it is reported (ODC005) rather than left
   unchecked and unpublished. Move it to a read folder, declare its folder as a domain, or, if it is not a
@@ -434,6 +438,7 @@ The source builds what DataHub stores for each `schema[]` entry:
 - assertions from `quality`, and one pinning the declared columns;
 - a data contract on the logical dataset, with a lifecycle stage from `status` where DataHub has the stage. A
   `deprecated` or `retired` contract marks its logical dataset deprecated, and a retired one has no data contract.
+  Its URN comes from the contract's `id` and the entry, never from the dataset (see Data contract URNs below).
 
 When the contract's `servers[]` name the physical table, the source links that table to the logical dataset
 (`logicalParent`). That link is all it writes on the table: ctx doesn't bind a contract to its table, so no
@@ -446,14 +451,50 @@ names the contract and the rule: stale removal is skipped, so what earlier deplo
 datasets, assertions and data contracts) stays until it passes again, rather than being removed because this run
 did not write it. So does a file in a `contracts/` folder ctx does not read while ODC005 runs as an error, since it
 may be a published contract that was moved there. The skip covers the whole run: a page or contract removed from
-the repo meanwhile is removed on the next deploy without a failure. ODC001 to ODC004 always hold a contract back, since DataHub's source would skip it or two
-contracts would write one dataset. Any other rule holds it
+the repo meanwhile is removed on the next deploy without a failure. ODC001 to ODC004 and ODC008 always hold a
+contract back, since DataHub's source would skip it, or two contracts or schema entries would write one dataset or
+data contract. Any other rule holds it
 back only while `rules:` runs it as an error, so a team that ignores ODC006, or makes it a warning, publishes the
 contract with its table under `PROD`. A contract the source skips, or fails on part way, is a failure that names it.
 So is every contract when the installed source is older than 1.9.0.5, and, on a file system that ignores case or how a
-character is encoded (as macOS does), a contract whose path differs from another's only in that. Stale removal is skipped on a failure, so what
-earlier deploys published stays. A contract removed from the repo is removed from DataHub on the next deploy without
-a failure, as a page is.
+character is encoded (as macOS does), a contract whose path differs from another's only in that. So is a contract
+whose data contract the source does not write while it writes its dataset and assertions: a data contract URN over
+DataHub's 512-byte limit once URL-encoded, an empty part in it, or an error building it.
+
+**Data contract URNs.** Each `schema[]` entry's data contract is named after the contract's `id` and the entry (its
+`id`, else its `name`), never after the dataset it governs. So a deprecated contract and its replacement can govern
+one table, and an entry keeps its URN when its contract gains or loses another entry. `contract_urns` on the datahub
+target says how widely ids are unique:
+
+```yaml
+publish:
+  targets:
+    - datahub:
+        contract_urns: repo   # the default: urn:li:dataContract:<owner>/<repo>/<id>/<entry>
+        # contract_urns: id   #              urn:li:dataContract:<id>/<entry>
+```
+
+Under `repo`, the URN starts with the owner/name the repo's documents are named after (its GitHub owner and name,
+else `local/<folder>`), so two repos' data contracts never share a URN. Under `id`, the URN is the id and entry alone,
+for an org that names its contracts by id across repos. Either way, keep contract ids unique across the repos that
+publish to one DataHub: DataHub names a contract's logical datasets and assertions `<id>.<schema name>` whatever the
+repo, so two repos with one id write over each other's datasets, and one repo's stale removal can remove what the
+other published. ctx checks ids within the repo only (ODC004); a rule of the org's own, such as a team prefix, keeps
+them apart across repos. Any other value of the setting is DPL002, and ctx deploy refuses it. A `/` or `%` inside
+an id or an entry's key is percent-encoded in the URN, so `a/b` with entry `c` and `a` with entry `b/c` stay apart.
+
+Changing an id, an entry's key or the setting renames the data contract: the next deploy writes it under the new URN,
+and stale removal soft-deletes the old one, which can be restored. A repo deployed before this setting had data
+contracts named after their logical dataset, and its next deploy renames them the same way. Assertions are named
+after the logical dataset (`<id>.<schema name>`), so they keep their URNs, and their run history, when the setting
+or an entry's `id` changes, and not when the contract's `id` or an entry's `name` does.
+
+A v3.2 contract's AI context (`context`, and its columns' synonyms) is attributed to its data contract URN, and a
+rename leaves what was written under the old URN in place. On the logical dataset, the next deploy replaces it while
+the contract still has context; a contract that drops its context in the deploy that renames it leaves the old
+context there. A column's AI context written under the old URN counts as another source's from then on: it stays,
+the contract's synonyms go into the column's description instead, and the deploy warns. Remove the old AI context
+in DataHub to let the contract write it again.
 
 **Environments.** DataHub's source links a contract's table under env `PROD`. A team whose tables are ingested
 under other envs (one DataHub, `DEV` and `PROD` in the dataset URN) maps each `servers[].environment` its contracts
@@ -1372,6 +1413,7 @@ The table gives each rule's level when it runs.
 | OSS007 | A semantic model in a newer Ossie than this ctx knows: not checked (not in `recommended-2026.11`) | warning |
 | ODC001–ODC006 | A data contract in a repo whose `profile` names `odcs` (§4.6): one YAML mapping, a version DataHub reads, valid against its ODCS schema, its own `id`, in a folder ctx reads, and, where `contract_envs` is set, the environment of the server DataHub links mapped. In no preset | error |
 | ODC007 | Where `contract_envs` is set, the server DataHub links has no `environment`, so its table is linked under `PROD` (§4.6). In no preset | warning |
+| ODC008 | Two of a data contract's `schema[]` entries share a name as DataHub encodes it, or a key (an entry's `id`, else its `name`), so DataHub would write them as one dataset or one data contract (§4.6). In no preset | error |
 | PRF001–PRF003 | Profile and standard versions in `ctx.yaml` | error (PRF003 warning) |
 | KND001 | A page's `id` prefix disagrees with its `type` (§4.1) | error |
 | DOM001 | `domain` names a domain `ctx.yaml` does not declare (§4.1) | error |
@@ -1398,7 +1440,7 @@ The table gives each rule's level when it runs.
 | CHG001 | The change edits an existing eval and the context it covers (not in `recommended-2026.11`) | warning |
 | LIF001 | An invalid `lifecycle` setting in `ctx.yaml` (§7.9) | error |
 | DPL001 | `ctx test`: a reference `ctx deploy` would leave unlinked (the `deploy-plan` check, §8.4) | warning |
-| DPL002 | An invalid `write_back`, `evals`, `deploy`, `drift_diff` or `contract_envs` setting on the datahub target, or settings that are not a mapping (§4.6, §5.6, §7.7) | error |
+| DPL002 | An invalid `write_back`, `evals`, `deploy`, `drift_diff`, `contract_envs` or `contract_urns` setting on the datahub target, or settings that are not a mapping (§4.6, §5.6, §7.7) | error |
 | SKL001 | SKILL.md follows the Agent Skills specification (§11.3): YAML frontmatter with `name` (1-64 characters: lowercase letters, digits and hyphens, no hyphen at either end, no two in a row) and `description` (non-empty, at most 1024 characters); `compatibility` at most 500 characters; `license` and `allowed-tools` strings; `metadata` strings to strings; no key but those six. In no preset | error |
 | SKL002 | `name` equals the folder's name, and no other bundle or page has the id. In no preset | error |
 | SKL003 | Each relative file reference in SKILL.md (a Markdown link or image, a reference definition, a bare `scripts/`, `references/` or `assets/` path) names a file in the bundle; one outside it is an error too. In no preset | error |

@@ -29,3 +29,9 @@
   title: Data contract server DataHub links with no environment
   why: With contract_envs set, the server DataHub links (the first whose type it maps) has no environment, so its
     table is linked under PROD with nothing said. Set its environment, or ignore ODC007 if PROD is right.
+- id: ODC008
+  title: Two schema entries of a data contract that DataHub would write as one
+  why: DataHub names each schema entry's logical dataset after the contract's id and the entry's name, and its data
+    contract after the contract's id and the entry's key (its id, else its name). Two entries with one name would
+    write one dataset; two with one key, such as one entry's id equal to another's name, one data contract. Rename
+    one, or give each entry its own id.

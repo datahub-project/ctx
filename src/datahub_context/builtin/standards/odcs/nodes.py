@@ -4,7 +4,8 @@
 named `<contract id>.<schema name>` (the name DataHub's `odcs` source gives it). Its fields are the contract's file:
 the DataHub target hands each contract to that source, which builds the logical dataset, its schema, assertions and
 data contract, so DataHub keeps the one ODCS mapping. A contract `ctx check` reports an error on is not published:
-always for ODC001-ODC004 (DataHub could not read it, or two contracts would write one dataset), and for any other
+always for ODC001-ODC004 and ODC008 (DataHub could not read it, or two contracts or schema entries would write one
+dataset or data contract), and for any other
 rule only while the repo's `rules:` runs it as an error."""
 
 from typing import Any
@@ -17,8 +18,8 @@ from datahub_context.standard import ODCS
 
 PLATFORM = "odcs"
 # The rules whose error holds a contract back whatever `rules:` says: DataHub's source would skip the contract, or
-# two contracts would write over one dataset.
-ALWAYS_HELD = frozenset({"ODC001", "ODC002", "ODC003", "ODC004"})
+# two contracts or schema entries would write over one dataset or data contract.
+ALWAYS_HELD = frozenset({"ODC001", "ODC002", "ODC003", "ODC004", "ODC008"})
 
 
 # The characters DataHub percent-encodes in a dataset's name (its `UrnEncoder.RESERVED_CHARS`); a test keeps the

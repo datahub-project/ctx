@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ODCS check, in a repo whose `profile` names `odcs`. Every YAML file under `contracts/` or
 `domains/<d>/contracts/` is one ODCS v3 contract (ODC001) in a version DataHub reads (ODC002) that validates against
-that version's schema (ODC003), and no two contracts share an id (ODC004). A YAML file in any other `contracts/`
+that version's schema (ODC003), no two contracts share an id (ODC004), and no two of a contract's `schema[]` entries
+share a name or a data contract key (ODC008). A YAML file in any other `contracts/`
 folder is reported rather than skipped (ODC005). Where ctx.yaml sets `contract_envs`, the server DataHub links has
 an environment (ODC007) that it maps (ODC006)."""
 
@@ -158,9 +159,57 @@ class Odcs(Standard):
                 )
             elif cid:
                 homes[cid] = path
+            found.extend(_shared_entries(path, doc))
             if envs is not None:
                 found.extend(_linked_server_env(path, doc, envs))
         return out
+
+
+def _shared_entries(path: str, doc: dict[str, Any]) -> list[Finding]:
+    """Two `schema[]` entries DataHub's source would write as one (ODC008): one name, as DataHub encodes it in the
+    dataset's URN, is one logical dataset (`<id>.<name>`), and one key (the entry's `id`, spaces around it ignored,
+    else its `name`) one data contract. An entry whose `id` is another's `name` shares its key. A later entry is
+    reported against the first entry it shares a dataset with, and the first it shares a key with when that is
+    another entry; an entry whose name is not a string is ODC003's. Names are compared as DataHub writes them by
+    default: a server that lowercases dataset URNs (DATAHUB_DATASET_URN_TO_LOWER) is not modelled."""
+    schema = doc.get("schema")
+    entries = (
+        [e for e in schema if isinstance(e, dict)] if isinstance(schema, list) else []
+    )
+    out: list[Finding] = []
+    datasets: dict[str, int] = {}
+    keys: dict[str, int] = {}
+    for n, entry in enumerate(entries):
+        name = entry.get("name")
+        if not isinstance(name, str):
+            continue
+        dataset = odcs_nodes.dataset_urn("", name)
+        raw_id = entry.get("id")
+        key = (raw_id.strip() if isinstance(raw_id, str) else "") or name.strip()
+        twin = datasets.setdefault(dataset, n)
+        if twin != n:
+            out.append(
+                Finding(
+                    path,
+                    "error",
+                    f"schema entries {twin} and {n} have the names {entries[twin]['name']!r} and {name!r}, which "
+                    "DataHub writes as one dataset; rename one",
+                    rule="ODC008",
+                )
+            )
+        # An empty key writes no data contract (DataHub's source warns and ctx deploy holds the contract back).
+        other = keys.setdefault(key, n) if key else n
+        if other not in (n, twin):
+            out.append(
+                Finding(
+                    path,
+                    "error",
+                    f"schema entries {other} and {n} both have the data contract key {key} (an entry's id, else "
+                    "its name), so DataHub would write their data contracts as one; give each entry its own id",
+                    rule="ODC008",
+                )
+            )
+    return out
 
 
 def _linked_server_env(

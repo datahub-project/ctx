@@ -43,6 +43,7 @@ import yaml
 from datahub_context import (
     codeowners,
     contract_envs,
+    contract_urns,
     deploy_mode,
     deploy_token,
     standard,
@@ -1633,6 +1634,7 @@ def _source_class() -> Any:
         keep_paths: list[str] = []
         proposed_paths: list[str] = []
         contract_envs: dict[str, str] | None = None
+        contract_urns: str = "repo"
 
     class _Source(GitHubDocumentsSource):
         """DataHub's GitHub documents source, reading a local clone; frontmatter becomes title and properties."""
@@ -2420,6 +2422,10 @@ def _source_class() -> Any:
                             ServerMapping(contract=contract_id, server=server, env=env)
                             for contract_id, server, env in overrides
                         ],
+                        contract_urns.prefix(
+                            self.config.contract_urns,  # type: ignore[attr-defined]
+                            self.config.repository,  # type: ignore[attr-defined]
+                        ),
                     )
                     # The source keeps an earlier run's entity it cannot decide about (a retired contract's data
                     # contract when DataHub's lifecycle stages cannot be read) by adding it to its stale-removal
@@ -2450,6 +2456,21 @@ def _source_class() -> Any:
                         skipped[c["path"]] = (
                             "DataHub's odcs source skipped it (its warnings say why)"
                         )
+            longest_first = sorted(paths, key=len, reverse=True)
+            for entry in odcs.report.warnings if odcs is not None else ():
+                if entry.title not in ODCS_CONTRACT_NOT_WRITTEN:
+                    continue
+                # Its dataset and assertions were written, its data contract not. Were the deploy to go on, stale
+                # removal would soft-delete the data contract an earlier deploy wrote for it (under the URN it had
+                # before, or this one).
+                for one in entry.context:
+                    about = _contract_of(in_repo(one), longest_first)
+                    if about:
+                        skipped.setdefault(
+                            about[0],
+                            f"DataHub's odcs source wrote no data contract for it ({entry.title}); "
+                            "the one an earlier deploy wrote is kept",
+                        )
             for path, why in skipped.items():
                 # A failure: stale removal then keeps what an earlier deploy published for the contract.
                 self.report.failure(
@@ -2458,7 +2479,6 @@ def _source_class() -> Any:
             if odcs is None:
                 # The source never started: the failure above names every contract.
                 return
-            longest_first = sorted(paths, key=len, reverse=True)
             for level, entries in (
                 # What the source did that needs no fix (a retired contract's data contract removed) is kept too.
                 ("info", odcs.report.infos),
@@ -3304,6 +3324,16 @@ ODCS_SOURCE_STATE_ADVICE = frozenset(
     {"ODCS glossary terms and descriptions are only removed with stateful ingestion"}
 )
 
+# The source's warnings for a schema entry whose dataset and assertions it wrote, but not its data contract. ctx
+# deploy holds the contract back (a failure), so stale removal keeps the data contract an earlier deploy wrote.
+ODCS_CONTRACT_NOT_WRITTEN = frozenset(
+    {
+        "ODCS data contract urn has an empty part",
+        "ODCS data contract urn too long",
+        "Could not write an ODCS data contract",
+    }
+)
+
 
 def odcs_source(
     source_cls: Any,
@@ -3311,11 +3341,15 @@ def odcs_source(
     path: str,
     ctx: Any,
     server_overrides: Collection[Any] = (),
+    contract_urn_prefix: str | None = None,
 ) -> Any:
     """DataHub's `odcs` source, run inside ctx deploy's pipeline. Its own stateful ingestion is off: the pipeline's
     source already holds the checkpoint (a second registration fails the run), and the contracts' entities join
     that source's state, so a contract removed from the repo is removed as a page is. It shares the pipeline's
-    context, so its DataHub connection too: the source checks tables, owners, terms and data products there."""
+    context, so its DataHub connection too: the source checks tables, owners, terms and data products there.
+
+    Each data contract's URN comes from the contract's `id` and its schema entry, after `contract_urn_prefix` (the
+    repo's owner/name, or none under `contract_urns: id`), never from the dataset (SPEC §4.6)."""
     return source_cls(
         config_cls(
             path=path,
@@ -3323,6 +3357,8 @@ def odcs_source(
             strict_validation=True,
             stateful_ingestion={"enabled": False},
             server_overrides=list(server_overrides),
+            data_contract_urn="ID",
+            data_contract_urn_prefix=contract_urn_prefix,
         ),
         ctx,
     )
@@ -3381,6 +3417,7 @@ def recipe(
     envs = contract_envs.mapping(target)
     if envs is not None:
         config["contract_envs"] = envs
+    config["contract_urns"] = contract_urns.mode(target)
     return {
         "pipeline_name": pipeline_name(owner_repo),
         "source": {"type": SOURCE_CLASS, "config": config},
