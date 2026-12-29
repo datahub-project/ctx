@@ -89,7 +89,7 @@ class Odcs(Standard):
         return out
 
     def nodes(self, repo: Repo, at: Resolve) -> list[Node]:
-        return odcs_nodes.nodes(repo, at, self.contracts(repo))
+        return odcs_nodes.nodes(repo, at, self.contracts(repo), self.unread(repo))
 
     def contracts(
         self, repo: Repo

@@ -36,10 +36,19 @@ def nodes(
     repo: Repo,
     at: Resolve,
     contracts: list[tuple[str, dict[str, Any] | None, list[Finding]]],
+    unread: list[Finding] | None = None,
 ) -> list[Node]:
+    """The logical datasets of each contract ctx check passes. A contract it holds back is noted unresolved and
+    held (`at.held`), and so is a file in a `contracts/` folder ctx does not read (`unread`, ODC005) while that
+    rule runs as an error: an earlier deploy may have published it from a folder ctx reads, before it moved."""
     out = []
     layout = repo.layout()
     rules, _ = ruleset.resolve_or_default(repo.config())
+    for f in ruleset.apply(list(unread or []), rules):
+        if f.level == "error":
+            at.unresolved(f"contract in {f.path} (ctx check: {f.rule})")
+            if at.held is not None:
+                at.held(repo.prefix + f.path, [f.rule])
     for path, doc, found in contracts:
         errors = sorted(
             {f.rule for f in found if f.level == "error" and f.rule in ALWAYS_HELD}
@@ -49,6 +58,8 @@ def nodes(
             at.unresolved(
                 f"contract in {path} (ctx check: {', '.join(errors) or 'ODC001'})"
             )
+            if at.held is not None:
+                at.held(repo.prefix + path, errors or ["ODC001"])
             continue
         cid = str(doc.get("id") or "")
         domain = layout.domain_at(path)

@@ -441,14 +441,19 @@ description, term, AI context or data contract from the contract goes onto it. W
 repo. Glossary terms a contract names, such as a column's `classification`, are referenced and never created. ctx
 writes no glossary term, so a term no contract names any more is never removed.
 
-A contract with an error is not published and is listed as unresolved, with its rule. ODC001 to ODC004 always hold a
-contract back, since DataHub's source would skip it or two contracts would write one dataset. Any other rule holds it
+A contract with an error is not published and is listed as unresolved, with its rule. It is also a failure, which
+names the contract and the rule: stale removal is skipped, so what earlier deploys published from it (its logical
+datasets, assertions and data contracts) stays until it passes again, rather than being removed because this run
+did not write it. So does a file in a `contracts/` folder ctx does not read while ODC005 runs as an error, since it
+may be a published contract that was moved there. The skip covers the whole run: a page or contract removed from
+the repo meanwhile is removed on the next deploy without a failure. ODC001 to ODC004 always hold a contract back, since DataHub's source would skip it or two
+contracts would write one dataset. Any other rule holds it
 back only while `rules:` runs it as an error, so a team that ignores ODC006, or makes it a warning, publishes the
 contract with its table under `PROD`. A contract the source skips, or fails on part way, is a failure that names it.
 So is every contract when the installed source is older than 1.9.0.5, and, on a file system that ignores case or how a
 character is encoded (as macOS does), a contract whose path differs from another's only in that. Stale removal is skipped on a failure, so what
-earlier deploys published stays. A contract removed from the repo is removed from DataHub on the next deploy, as a
-page is.
+earlier deploys published stays. A contract removed from the repo is removed from DataHub on the next deploy without
+a failure, as a page is.
 
 **Environments.** DataHub's source links a contract's table under env `PROD`. A team whose tables are ingested
 under other envs (one DataHub, `DEV` and `PROD` in the dataset URN) maps each `servers[].environment` its contracts
