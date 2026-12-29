@@ -11,7 +11,10 @@ it and said go. `deploy` on the datahub target in ctx.yaml says what a merge doe
   DataHub may not know, held-back pages, references that link nothing, missing privileges). The dry run reads
   DataHub, so it can fail as any dry run can (a refused token, DataHub unreachable, too many copies to retire, a
   setting no deploy hook handles). Before the secrets are set it lists the pages from the repo alone and passes.
-  The hourly drift check passes and leaves its issue alone: nothing is published, so there is nothing to compare.
+  The hourly drift check passes and leaves its issue alone while DataHub holds none of the repo's pages. Once
+  someone publishes by hand (the workflow run with `publish` checked, or `ctx deploy`), it compares those pages
+  as under `merge`, and an edit made in DataHub opens its issue. Since the check reads DataHub to tell, it needs
+  the token as under `merge`: with `DATAHUB_GMS_URL` set and no `DATAHUB_GMS_TOKEN`, it fails (exit 3).
 - `deploy: merge`: each merge publishes. A repo whose target does not set `deploy` behaves this way, and
   `ctx upgrade` writes `deploy: merge` into it so the setting is visible.
 - `release` (publish on a release) is not built yet: `ctx check` rejects it (DPL002).

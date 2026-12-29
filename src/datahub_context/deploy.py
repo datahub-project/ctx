@@ -165,6 +165,10 @@ class Drift:
     )  # published before stamps, commit not in this clone
     # Files changed in the repo and not in DataHub yet: the next deploy publishes them. Not a change in DataHub.
     not_deployed: list[str] = field(default_factory=list)
+    # How many of the repo's pages DataHub holds a document for: none, under `deploy: dry_run`, is nothing to compare.
+    in_datahub: int = 0
+    # Pages whose document DataHub would not return (a timeout, a refusal): not compared, so a check cannot finish.
+    unreadable: list[str] = field(default_factory=list)
     # path -> {"fields": [...], "by": actor urn, "at": ISO time}; by/at are the last DataHub edit of the text.
     details: dict[str, dict[str, Any]] = field(default_factory=dict)
     # path -> {key: [urn, ...]}: values added in DataHub that no source claims; reported, not removed.
@@ -2038,10 +2042,12 @@ def _source_class() -> Any:
             try:
                 info = self.ctx.graph.get_aspect(document_urn, DocumentInfoClass)
             except Exception:  # noqa: BLE001 - unreadable: the source's own change detection decides
+                self.drift.unreadable.append(path)
                 return None
             if info is None:
                 return None
             self._info = info
+            self.drift.in_datahub += 1
             if took_datahub_edit(path, content, info, self.client.show):  # type: ignore[attr-defined]
                 self.drift.matches.append(path)
                 return None

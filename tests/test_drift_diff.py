@@ -232,6 +232,30 @@ def test_in_github_actions_the_check_writes_the_issue_body(
     assert "token" not in body.lower()
 
 
+def test_the_issue_body_names_the_pages_the_check_could_not_read(monkeypatch, tmp_path):
+    """Drift found opens the issue (exit 1); a page DataHub would not return is named there, not only in the log."""
+
+    def with_unread():
+        d = _drift()
+        d.unreadable = ["shared/guides/wau.md"]
+        return d
+
+    monkeypatch.setattr(dp, "Drift", with_unread)
+    root = _cli_repo(tmp_path)
+    issue = tmp_path / "issue.md"
+    env = {
+        "GITHUB_ACTIONS": "true",
+        "CTX_DRIFT_ISSUE": str(issue),
+        "CTX_REPO_PRIVATE": "true",
+    }
+    r = _deploy_cli(monkeypatch, root, lc.Report(), "--check", env=env)
+    assert r.exit_code == 1, r.output
+    assert (
+        "Could not read 1 page from DataHub, so it was not compared: `shared/guides/wau.md`."
+        in issue.read_text()
+    )
+
+
 def test_no_drift_writes_no_issue_body(monkeypatch, tmp_path):
     root = _cli_repo(tmp_path)
     issue = tmp_path / "issue.md"
