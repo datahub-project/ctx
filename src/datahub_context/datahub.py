@@ -13,7 +13,7 @@ from urllib.parse import quote
 import requests
 
 from datahub_context.identity import Backlink, backlink
-from datahub_context.tables import StaticResolver, keeps_case
+from datahub_context.tables import StaticResolver, keeps_case, lowered
 
 ANCHOR_SUBTYPE = "Semantic Anchor"
 DATASET = re.compile(r"urn:li:dataset:\(urn:li:dataPlatform:[^,]+,([^,]+),")
@@ -55,7 +55,8 @@ DATASET_PLATFORM = re.compile(r"urn:li:dataset:\(urn:li:dataPlatform:([^,]+),")
 
 def table_of(dataset_urn: str, tables: StaticResolver | None = None) -> str | None:
     """The `table:` id of a dataset URN: lower-cased, but as the URN spells it where names keep case: the repo's
-    `sync.table_case` on its warehouse (`tables`), else the platform's default (`tables.keeps_case`)."""
+    `sync.table_case` on its warehouse (`tables`), else the platform's default (`tables.keeps_case`). A platform
+    instance in front always stays as the URN spells it (`tables.lowered`)."""
     m = DATASET.match(dataset_urn)
     if not m:
         return None
@@ -64,7 +65,7 @@ def table_of(dataset_urn: str, tables: StaticResolver | None = None) -> str | No
     keep = p is not None and (
         tables.keeps_case(platform) if tables else keeps_case(platform)
     )
-    return f"table:{m.group(1) if keep else m.group(1).lower()}"
+    return f"table:{m.group(1) if keep else lowered(m.group(1), platform)}"
 
 
 DEFAULT_ENV = "PROD"

@@ -1142,6 +1142,27 @@ def test_a_table_page_covering_its_own_table_is_not_related_to_itself(
     assert not [u for u in g["unresolved"] if "orders" in u or "refunds" in u]
 
 
+def test_a_page_links_a_table_with_a_platform_instance_and_says_how_it_read_it(
+    self_linking_repo,
+):
+    page = self_linking_repo / GUIDE
+    page.write_text(page.read_text().replace("table:demo_db", "table:EU.demo_db"))
+    _git(self_linking_repo, "add", "-A")
+    _git(
+        self_linking_repo,
+        *("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "instance"),
+    )
+    g = _self_plan(self_linking_repo)
+    assert g["docs"][GUIDE]["related_assets"] == [
+        ORDERS.replace("demo_db", "EU.demo_db")
+    ]
+    assert (
+        "EU in front is read as the platform instance"
+        in g["table_rules"]["table:EU.demo_db.customer.orders"]
+    )
+    assert not [u for u in g["unresolved"] if "orders" in u]
+
+
 def test_the_self_links_are_said_in_one_line():
     assert dp.self_link_note({}) is None
     # A Table page's own table: its dataset is linked already, so the link is implied.
