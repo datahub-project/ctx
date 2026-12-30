@@ -211,12 +211,27 @@ def test_a_source_on_a_two_part_platform_links(tmp_path):
 
 
 def test_a_source_not_in_its_platforms_shape_says_so_and_where(tmp_path):
-    g = _plan(_repo(tmp_path, _model("a.shop.orders"), MYSQL))
+    g = _plan(_repo(tmp_path, _model("orders"), MYSQL))
     assert g["metrics"][0]["upstream_datasets"] == []
     assert any(
         "<database>.<table>" in u and "domains/sales/semantic/sales.yaml" in u
         for u in g["unresolved"]
     )
+
+
+def test_a_source_with_a_platform_instance_links(tmp_path):
+    g = _plan(_repo(tmp_path, _model("EU.DB.S.Orders")))
+    assert g["metrics"][0]["upstream_datasets"] == [
+        "urn:li:dataset:(urn:li:dataPlatform:snowflake,EU.db.s.orders,PROD)"
+    ]
+    assert not [u for u in g["unresolved"] if "source" in u]
+
+
+def test_a_source_with_a_platform_instance_links_on_its_own_platform(tmp_path):
+    g = _plan(_repo(tmp_path, _with_platform("EU.Shop.Orders", "mysql")))
+    assert g["metrics"][0]["upstream_datasets"] == [
+        "urn:li:dataset:(urn:li:dataPlatform:mysql,EU.Shop.Orders,PROD)"
+    ]
 
 
 def _with_platform(source: str, platform: str) -> str:

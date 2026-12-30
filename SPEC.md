@@ -224,7 +224,7 @@ Every page and eval has one `id`, unique in the repo (SCH002). The prefix is the
 
 `domains/<d>` stands for the domain's `path` (§3). A slug is lowercase letters, digits and hyphens (an eval's
 may also hold `_`, §5.2). Table ids use
-the warehouse's three-part name. Ids resolve to DataHub URNs through the identity map (§6), never by string
+the warehouse's name for the table, in as many parts as its platform has (Table names, §7.7). Ids resolve to DataHub URNs through the identity map (§6), never by string
 convention, except table URNs and the connector's URN rule (§6.2).
 
 **Kind comes from the file.**
@@ -1592,14 +1592,17 @@ ctx adds three things, all read from frontmatter at `--ref`:
    lower-cases unquoted and all-upper parts and keeps quoted mixed-case ones; any other platform is lower-cased, as
    DataHub's SQL lineage does. MySQL, MariaDB, Hive, Glue and Athena name `<database>.<table>`; Snowflake,
    BigQuery, DB2, SQL Server, Postgres, Redshift, Databricks, Trino and Presto name
-   `<database>.<schema>.<table>`, and on these a name of another shape is unresolved, unless the template
-   puts text before or after `{fqn}` (a project or platform instance), when the rest of the name may have any shape. Oracle names
+   `<database>.<schema>.<table>`. On these, more parts in front are read as a DataHub platform instance
+   (`<instance>.<database>.<schema>.<table>`) and named in the link's rule. They are kept as written: a connector that
+   takes a platform instance cases only the table's own name (BigQuery's takes none). A name with fewer parts is unresolved. When the template itself
+   puts text before or after `{fqn}` (a project or platform instance), the rest of the name may have any shape. Oracle names
    `<schema>.<table>`, or `<database>.<schema>.<table>` when its connector adds the database, and ctx takes either. On any other platform a name
    has however many parts it has, and one ctx cannot read as parts (an object store path) is linked as written.
    `sync.table_case` (`lower`, `keep`) overrides the default on the repo's warehouse, including an Ossie dataset
    whose DATAHUB extension names that platform; it is never applied to another platform. A value ctx does not know
-   is listed as `config_errors` and ignored. Import writes a table id for a dataset only when this resolver links
-   the id back to the same URN. The plan lists the rule behind each link (`table_rules`); until ctx asks DataHub,
+   is listed as `config_errors` and ignored. An imported eval criterion names a table (`uses`) only when this resolver
+   links the id back to the same URN, and otherwise keeps the URN. The `covers` of an imported page or eval is not
+   checked so: a dataset on another platform than the template's becomes a table id on the template's. The plan lists the rule behind each link (`table_rules`); until ctx asks DataHub,
    each is a prediction, and `ctx deploy` names the rule beside each table DataHub does not have.
 
    A reference that names nothing is listed as `unresolved` in the output and not linked. With no
@@ -1622,10 +1625,10 @@ ctx adds three things, all read from frontmatter at `--ref`:
    `ai_context` (synonyms, instructions, examples), upstream datasets, owners and terms. A semantic model publishes
    as a Semantic Model named for it, carrying the model file as its definition; its metrics' upstream datasets are
    the datasets each expression names, resolved through the dataset's DATAHUB extension, else
-   `sync.table_dataset_urn`, cased as above (table names). A `source` is read as `<database>.<schema>.<table>`,
+   `sync.table_dataset_urn`. A `source` is read, shaped and cased as above (table names),
    each part bare (hyphens allowed, as in BigQuery project ids), `"quoted"` or `` `quoted` ``, quotes removed and
-   `,` `(` `)` percent-encoded as in any URN part. A source ctx cannot read so, or with a `.` inside a quoted part,
-   is listed as unresolved. A DATAHUB extension's `platform` is cased as that platform's connector does. An inline metric belongs to a Semantic Model per domain (`…,<domain>,<domain>_pages`) and
+   `,` `(` `)` percent-encoded as in any URN part. Where the name's shape is known (above), a source ctx cannot read
+   so, or with a `.` inside a quoted part, is listed as unresolved. A DATAHUB extension's `platform` is cased as that platform's connector does. An inline metric belongs to a Semantic Model per domain (`…,<domain>,<domain>_pages`) and
    takes the page's owners, terms and tables unless its DATAHUB extension says otherwise, and shows as the page's
    `title` (Ossie's `name` is an identifier). Each Metric and Semantic Model links to the git file that defines it
    ("Defined in git"), since a document cannot link to a Metric. The datahub target's `metric_platform` changes the platform.
@@ -1633,7 +1636,9 @@ ctx adds three things, all read from frontmatter at `--ref`:
    definition goes.
 
 Edges are part of the document, so a page's edges change in DataHub when its file changes; a file that has not
-changed since it was last published keeps the edges it was published with.
+changed since it was last published keeps the edges it was published with, unless it now links something its
+document in DataHub lacks (a table template added later, or a name ctx could not link before): then it is
+published again.
 
 **Write-back** (`write_back`; off unless set). Edits made in DataHub come back to the repo: on a schedule, DataHub
 runs its GitHub sync-back for the repo and opens a pull request with them (or commits them to the branch). ctx

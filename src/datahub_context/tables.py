@@ -49,9 +49,11 @@ _WHY = {
 }
 CASES = ("lower", "keep")
 
-# How many parts a table's name has in each platform's dataset URNs, where ctx knows it. A name on another platform
-# is taken in however many parts it has; one ctx cannot read as parts is linked as written. Oracle is neither:
-# its connector names `<schema>.<table>` unless `add_database_name_to_urn` adds the database.
+# How many parts a table's name has in each platform's dataset URNs, where ctx knows it. More parts than that, and the
+# ones in front are the platform instance, which a connector that takes one puts before the name as its recipe spells it
+# (it cases only the name). A name on another platform is taken in however many parts it has; one ctx cannot read as
+# parts is linked as written. Oracle is neither: its connector names `<schema>.<table>` unless
+# `add_database_name_to_urn` adds the database.
 _TWO_PART = frozenset({"mysql", "mariadb", "hive", "glue", "athena"})
 _THREE_PART = frozenset(
     {
@@ -87,24 +89,22 @@ class Resolved:
     why_not: str | None = None
 
 
-def parts(name: str, count: int | None = 3) -> list[Part] | None:
-    """`name` as `count` parts (any number with None), each bare (hyphens allowed, as in BigQuery project ids),
-    "quoted" or `quoted`; a name quoted whole (`` `proj.ds.table` ``, as BigQuery allows) is read inside its quotes.
-    None when it is not."""
+def name_parts(platform: str | None) -> int | None:
+    """How many parts a table's name has on `platform`, without a platform instance; None where ctx does not know."""
+    p = (platform or "").lower()
+    return 2 if p in _TWO_PART else 3 if p in _THREE_PART else None
+
+
+def parts(name: str) -> list[Part] | None:
+    """`name` as parts, each bare (hyphens allowed, as in BigQuery project ids), "quoted" or `quoted`; a name quoted
+    whole (`` `proj.ds.table` ``, as BigQuery allows) is read inside its quotes. None when it is not."""
     text = name.strip()
     if len(text) > 1 and text[0] == text[-1] == "`" and text.count("`") == 2:
         text = text[1:-1]
-    if count is None:
-        if not re.fullmatch(rf"{_PART}(?:\.{_PART})*", text):
-            return None
-        found = [m.groups() for m in re.finditer(_PART, text)]
-    else:
-        m = re.fullmatch(r"\.".join([_PART] * count), text)
-        if not m:
-            return None
-        found = [m.groups()[3 * i : 3 * i + 3] for i in range(count)]
+    if not re.fullmatch(rf"{_PART}(?:\.{_PART})*", text):
+        return None
     out = []
-    for q2, q1, bare in found:
+    for q2, q1, bare in (m.groups() for m in re.finditer(_PART, text)):
         value = q2 or q1 or bare
         # A dot inside a quoted part would read as another part of the name.
         if "." in value:
@@ -128,6 +128,14 @@ def case_rule(platform: str | None, override: str | None = None) -> str:
 def keeps_case(platform: str | None, override: str | None = None) -> bool:
     """Whether names on `platform` keep the case they are written in, so `table:` ids keep it too."""
     return case_rule(platform, override) in ("keep", "override-keep")
+
+
+def lowered(fqn: str, platform: str | None) -> str:
+    """A dataset URN's name in lower case, but for a platform instance in front, which stays as the URN spells it."""
+    names = fqn.split(".")
+    count = name_parts(platform)
+    extra = max(len(names) - count, 0) if count else 0
+    return ".".join([*names[:extra], *(n.lower() for n in names[extra:])])
 
 
 def _cased(p: Part, rule: str) -> str:
@@ -182,28 +190,28 @@ class StaticResolver:
         # A template with text around `{fqn}` (a platform instance, a BigQuery project) names part of the dataset
         # itself, so the name's shape is not the platform's: take it in however many parts it has.
         prefixed = not re.search(r",\{fqn\},", self.template)
-        count = (
-            None
-            if prefixed
-            else 2
-            if self.platform in _TWO_PART
-            else 3
-            if self.platform in _THREE_PART
-            else None
-        )
-        ps = parts(name, count)
+        count = None if prefixed else name_parts(self.platform)
+        ps = parts(name)
         if ps is None and count is None and name.strip():
             fqn = _encode(name.strip())
             return Resolved(
                 self.template.replace("{fqn}", fqn), fqn, self.why("as-written")
             )
-        if ps is None:
+        if ps is None or (count and len(ps) < count):
             shape = (
                 "<database>.<table>" if count == 2 else "<database>.<schema>.<table>"
             )
             return Resolved(None, why_not=f"{name!r} is not {shape}")
-        fqn = ".".join(_encode(_cased(p, self.rule)) for p in ps)
-        return Resolved(self.template.replace("{fqn}", fqn), fqn, self.why())
+        extra = len(ps) - count if count else 0
+        instance = ".".join(_encode(p.text) for p in ps[:extra])
+        fqn = ".".join(_encode(_cased(p, self.rule)) for p in ps[extra:])
+        rule = self.why()
+        if instance:
+            fqn = f"{instance}.{fqn}"
+            rule += (
+                f"; {instance} in front is read as the platform instance, as written"
+            )
+        return Resolved(self.template.replace("{fqn}", fqn), fqn, rule)
 
 
 def config_errors(cfg: Any) -> list[str]:  # noqa: ANN401
