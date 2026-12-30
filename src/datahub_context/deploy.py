@@ -1610,6 +1610,25 @@ def _okf_owners_for_import(
     return frontmatter
 
 
+def _in_parts(names: list[str], limit: int = 900) -> list[str]:
+    """`names` joined with commas, `limit` characters or one name to a part: DataHub cuts a warning's context off at
+    1,000. With more than one part, each says which names it holds, as the report keeps ten of them; the deploy's log
+    has them all."""
+    parts: list[list[str]] = [[]]
+    for name in names:
+        if parts[-1] and len(", ".join([*parts[-1], name])) > limit:
+            parts.append([])
+        parts[-1].append(name)
+    if len(parts) == 1:
+        return [", ".join(parts[0])]
+    out, first = [], 1
+    for part in parts:
+        last = first + len(part) - 1
+        out.append(f"{first}-{last} of {len(names)}: {', '.join(part)}")
+        first = last + 1
+    return out
+
+
 def _source_class() -> Any:
     from datahub.ingestion.source.github_documents.github_documents_config import (
         GitHubDocumentsSourceConfig,
@@ -1623,7 +1642,7 @@ def _source_class() -> Any:
     from datahub.ingestion.workunit_processors import (
         AutoMaterializeReferencedTagsTermsProcessor,
     )
-    from datahub.metadata.schema_classes import GlossaryTermKeyClass
+    from datahub.metadata.schema_classes import GlossaryTermKeyClass, TagKeyClass
 
     class LocalGitHubDocumentsConfig(GitHubDocumentsSourceConfig):
         local_path: str
@@ -1649,8 +1668,8 @@ def _source_class() -> Any:
             return LocalGitClient(config.local_path, config.ref, config.context_prefix)
 
         def get_workunit_processors(self) -> list[Any]:
-            # Right after the framework adds a key aspect for each glossary term a workunit names, and before stale
-            # removal, which always comes later (`_terms_named`).
+            # Right after the framework adds a key aspect for each glossary term and tag a workunit names, and before
+            # stale removal, which always comes later (`_without_named_keys`).
             processors: list[Any] = super().get_workunit_processors()
             after = next(
                 (
@@ -1663,23 +1682,25 @@ def _source_class() -> Any:
                 ),
                 0,
             )
-            return [*processors[:after], self._terms_named, *processors[after:]]
+            return [
+                *processors[:after],
+                self._without_named_keys,
+                *processors[after:],
+            ]
 
-        def _terms_named(self, stream: Iterable[Any]) -> Iterable[Any]:
-            """ctx names glossary terms and writes none (SPEC §7.7). The key aspect the framework adds for each term
-            a workunit names would create the term and put it in this run's state, for stale removal to soft-delete
-            once nothing names it, a term someone else defined included. So no key goes through, as DataHub's
-            `odcs` source drops them from its own run; at the end of the stream, before stale removal, the terms
-            earlier deploys recorded are kept (`_keep_glossary_terms`)."""
-            named: set[str] = set()
+        def _without_named_keys(self, stream: Iterable[Any]) -> Iterable[Any]:
+            """ctx names glossary terms and tags and writes neither (SPEC §7.7). The key aspect the framework adds for
+            each one a workunit names would create it and put it in this run's state, for stale removal to soft-delete
+            once nothing names it, one someone else defined and uses elsewhere included. So no key goes through, and
+            the terms and tags earlier deploys recorded are forgotten (`_forget_named`): before the source starts,
+            since past its limit on files it copies the whole of the last deploy's state into this one's."""
+            self._forget_named()
             for wu in stream:
-                if isinstance(
-                    getattr(wu.metadata, "aspect", None), GlossaryTermKeyClass
+                if not isinstance(
+                    getattr(wu.metadata, "aspect", None),
+                    (GlossaryTermKeyClass, TagKeyClass),
                 ):
-                    named.add(wu.get_urn())
-                    continue
-                yield wu
-            self._keep_glossary_terms(named)
+                    yield wu
 
         def __init__(self, config: Any, ctx: Any):
             super().__init__(config, ctx)
@@ -2278,12 +2299,13 @@ def _source_class() -> Any:
             # after the pipeline (Certifications.write): DataHub rejects a whole batch over one refused write.
             self._certs.plan(self.graph, self._last_change, self._last_metric_change)
 
-        def _keep_glossary_terms(self, named: set[str]) -> None:
-            """Earlier deploys recorded each glossary term a page, metric or contract named as their own, and stale
-            removal would soft-delete those this run no longer records: all of them, since `_terms_named` records
-            none. None is removed. A term this run still names stays in the state, so the fail-safe threshold sees
-            no change; one it no longer names leaves the state, and is listed so it can be removed in DataHub if
-            nothing should name it."""
+        def _forget_named(self) -> None:
+            """Earlier deploys recorded each glossary term and tag a page, metric or contract named as their own, and
+            stale removal would soft-delete them all, since `_without_named_keys` records none. They are taken out of
+            the last deploy's state as this run holds it (the state provider reads it once), so none is removed, and
+            none counts towards the share of entities changed, which past the fail-safe threshold would fail this
+            deploy and every one after it. Each is listed, named by the repo still or not: a run cannot tell, as it
+            sends no reference for a page that did not change."""
             handler = self.stale_entity_removal_handler
             try:
                 last = self.state_provider.get_last_checkpoint(
@@ -2291,31 +2313,33 @@ def _source_class() -> Any:
                 )
             except Exception as e:  # noqa: BLE001 - a failure skips stale removal, so nothing is removed
                 self.report.failure(
-                    title="Glossary terms not checked",
+                    title="Glossary terms and tags not checked",
                     message="ctx deploy could not read what its last deploy recorded, so this run removes nothing",
                     context=f"{type(e).__name__}: {e}",
                 )
                 return
-            terms = sorted(
-                u
-                for u in (last.state.urns if last is not None else [])
-                if u.startswith("urn:li:glossaryTerm:")
-            )
-            unnamed = []
-            for urn in terms:
-                handler.add_urn_to_skip(urn)
-                if urn in named:
-                    handler.add_entity_to_state("glossaryTerm", urn)
-                else:
-                    unnamed.append(urn)
-            if unnamed:
-                self.report.warning(
-                    title="Glossary terms kept",
-                    message="An earlier ctx deploy recorded these glossary terms as its own, and nothing in the repo "
-                    "names them now. ctx names glossary terms and writes none, so it does not remove them; remove "
-                    "one in DataHub if nothing should name it",
-                    context=", ".join(unnamed),
-                )
+            if last is None:
+                return
+            for what, prefix in (
+                ("glossary terms", "urn:li:glossaryTerm:"),
+                ("tags", "urn:li:tag:"),
+            ):
+                recorded = sorted(u for u in last.state.urns if u.startswith(prefix))
+                if not recorded:
+                    continue
+                last.state.urns = [
+                    u for u in last.state.urns if not u.startswith(prefix)
+                ]
+                for urn in recorded:
+                    handler.add_urn_to_skip(urn)
+                for context in _in_parts(recorded):
+                    self.report.warning(
+                        title=f"{what.capitalize()} kept",
+                        message=f"An earlier ctx deploy recorded these {what} as its own. ctx names {what} and writes "
+                        "none, so it no longer tracks them and never removes one; remove one in DataHub if nothing "
+                        "should name it",
+                        context=context,
+                    )
 
         def _contract_workunits(self) -> Any:
             """Each contract the plan lists, through DataHub's `odcs` source's own loop, as the files are at the

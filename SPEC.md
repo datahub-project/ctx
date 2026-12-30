@@ -443,8 +443,8 @@ The source builds what DataHub stores for each `schema[]` entry:
 When the contract's `servers[]` name the physical table, the source links that table to the logical dataset
 (`logicalParent`). That link is all it writes on the table: ctx doesn't bind a contract to its table, so no
 description, term, AI context or data contract from the contract goes onto it. What the source writes from the contract is attributed to it, by its `id` and its path in the
-repo. Glossary terms a contract names, such as a column's `classification`, are referenced and never created. ctx
-writes no glossary term, so a term no contract names any more is never removed.
+repo. The tags a contract names, and its glossary terms, such as a column's `classification`, are referenced and never
+created. ctx writes neither, so one no contract names any more is never removed.
 
 A contract with an error is not published and is listed as unresolved, with its rule. It is also a failure, which
 names the contract and the rule: stale removal is skipped, so what earlier deploys published from it (its logical
@@ -1530,11 +1530,12 @@ value is invalid (DPL002); doctor still checks every privilege, since merges nee
   repo can move between `ctx deploy` and the managed connector without duplicates.
 - Pages removed from the repo are removed from DataHub by the connector's stateful cleanup (pipeline
   `ctx-deploy-<owner>-<repo>`).
-- Glossary terms are named, never written: a page, metric or contract that names a term does not create it, and
-  the stateful cleanup never removes one. Earlier deploys recorded each named term as their own, so the cleanup
-  would have soft-deleted it once nothing named it, a term someone else defined included. None is removed: one the
-  repo still names stays in the cleanup's state, and one it no longer names leaves the state and is listed once
-  under the warning "Glossary terms kept", so it can be removed in DataHub if nothing should name it.
+- Glossary terms and tags are named, never written: a page, metric or contract that names one does not create it, and
+  the stateful cleanup never removes one. Earlier deploys recorded each one they created this way as their own, so the
+  cleanup would have soft-deleted it once nothing named it, one someone else defined and uses elsewhere included. The
+  first deploy that finds such records drops them from the cleanup's state, removes none of the terms and tags, and
+  lists them in its log under the warning "Glossary terms kept" or "Tags kept", whether the repo still names them or
+  not, so one can be removed in DataHub if nothing should name it.
 - `import_mode` is the connector's `document_import_mode`; ctx defaults it to `EXTERNAL` (the connector's
   default is `NATIVE`), which marks the documents as owned by git (§6.3 says what that does and does not lock).
 - **OKF** (on unless the target sets `okf: false`; `ctx init` writes the setting so it is visible). The server must
