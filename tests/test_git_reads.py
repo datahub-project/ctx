@@ -2,15 +2,28 @@
 # SPDX-License-Identifier: Apache-2.0
 """How ctx runs git: never waiting forever, never reading the terminal, and reading a commit once."""
 
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import click
 import pytest
+from click.testing import CliRunner
 from conftest import git
 
-from datahub_context import codeowners, gitrun, pages
+from datahub_context import (
+    agent_skills,
+    cli,
+    codeowners,
+    gitrun,
+    integrations,
+    lifecycle,
+    pages,
+    status,
+)
+from datahub_context import deploy as dp
+from datahub_context.answer import selection
 from datahub_context.pages import Repo
 
 
@@ -113,7 +126,7 @@ def test_only_commands_that_wait_on_a_remote_or_a_hook_run_without_a_limit(
 
     def fake(cmd, **kw):
         seen.update(kw)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(subprocess, "run", fake)
     gitrun.run(["-C", "/r", sub])
@@ -288,3 +301,271 @@ def test_a_name_that_differs_only_in_how_a_character_is_encoded_reads_its_own_fi
     git(root, *exact, "commit", "-qm", "only the decomposed one")
     assert not snapshot.has_file(root, "HEAD", nfc)
     assert snapshot.has_file(root, "HEAD", nfd)
+
+
+# ------------------------------------------------------------------------------------------- paths git would quote
+
+# git quotes each of these in a listing unless it is asked for `-z`, but for the second, which a listing split on
+# whitespace breaks.
+ODD = [
+    "guides/café.md",
+    "guides/two words.md",
+    'guides/a "quoted" page.md',
+    "guides/日本.md",
+    "guides/back\\slash.md",
+]
+
+
+def _guide(name: str, text: str = "Text.") -> str:
+    return f"---\nid: guide:{name}\ntype: Guide\ntitle: {name}\ndescription: d\n---\n{text}\n"
+
+
+def _odd_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repo whose second commit adds a page at each path in ODD. Returns (path, the first commit)."""
+    root = tmp_path / "odd"
+    (root / "guides").mkdir(parents=True)
+    (root / "ctx.yaml").write_text("exclude: []\n")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c1")
+    base = git(root, "rev-parse", "HEAD").strip()
+    for i, path in enumerate(ODD):
+        (root / path).write_text(_guide(f"g{i}"))
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c2")
+    return root, base
+
+
+def test_deploy_lists_and_reads_a_page_whatever_its_path(tmp_path):
+    """A path left out here is a page that never reaches DataHub, or that is removed from it when a published file
+    takes such a name, with nothing said."""
+    pytest.importorskip("datahub.ingestion.source.github_documents.github_api")
+    root, _ = _odd_repo(tmp_path)
+    client = dp.LocalGitClient(str(root), "HEAD")
+    files, _ = client.list_matching_files("o/r", "main", "", [".md"])
+    assert sorted(f.path for f in files) == sorted(ODD)
+    for f in files:
+        assert client.fetch_file_content("o/r", f.path, "main").startswith("---\nid:")
+    assert sorted(f.path for f in files) == sorted(
+        p.path for p in Repo(root, ref="HEAD").pages()
+    )
+
+
+def test_what_a_branch_changes_is_listed_whatever_the_path(tmp_path):
+    root, base = _odd_repo(tmp_path)
+    assert Repo(root, ref="HEAD").changed(base) == sorted(ODD)
+    # ctx status: committed on the branch, then edited, renamed and added but not committed.
+    assert status._changed(Repo(root), base) == sorted(ODD)
+    (root / ODD[0]).write_text(_guide("g0", "Edited."))
+    git(root, "mv", ODD[1], "guides/three more words.md")
+    (root / "guides" / "ñew.md").write_text("x\n")
+    assert status._changed(Repo(root), None) == sorted(
+        [ODD[0], "guides/three more words.md", "guides/ñew.md"]
+    )
+
+
+def test_ctx_test_sees_a_changed_page_or_eval_whatever_its_path(tmp_path):
+    root, base = _odd_repo(tmp_path)
+    g = selection.Git(root)
+    assert sorted(selection.touched_pages(g, base, "HEAD")) == sorted(ODD)
+    (root / "guides" / "año one.yaml").write_text(
+        "id: eval:e1\nkind: Nope\nquestion: q\n"
+    )
+    skill = root / "skills" / "résumé notes"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: notes\ndescription: d\n---\nx\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c3")
+    assert [e["path"] for e in selection.not_read_evals(g, "HEAD")] == [
+        "guides/año one.yaml"
+    ]
+    assert selection.touched_skills(g, "HEAD~1", "HEAD") == {"skill:résumé notes"}
+
+
+def _last_change(root: Path, path: str):
+    client = dp.LocalGitClient(str(root), "HEAD")
+    return lifecycle.last_change(
+        client._git, client.show, "HEAD", path, lambda _, text: ("", text)
+    )
+
+
+def test_a_pages_last_change_is_found_whatever_its_path(tmp_path):
+    """A page whose history cannot be read is never certified. The last commits also move a page: one as it is, one
+    rewritten past what git's rename detection matches."""
+    root, _ = _odd_repo(tmp_path)
+    (root / "guides" / "at @@ sign.md").write_text(_guide("at"))
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c3")
+    head = git(root, "rev-parse", "HEAD").strip()
+    for path in ODD:
+        assert (
+            _last_change(root, path).commit == git(root, "rev-parse", "HEAD~1").strip()
+        ), path
+    assert _last_change(root, "guides/at @@ sign.md").commit == head
+    (root / ODD[0]).unlink()
+    (root / "guides" / "thé.md").write_text(_guide("g0", "All new text. " * 40))
+    git(root, "mv", ODD[2], "guides/moved ñ.md")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c4")
+    change = _last_change(root, "guides/thé.md")
+    assert change.commit == git(root, "rev-parse", "HEAD").strip()
+    assert change.moved_from == ODD[0]
+    # A plain move changes nothing a reader sees: the change is still the commit that wrote the page.
+    assert (
+        _last_change(root, "guides/moved ñ.md").commit
+        == git(root, "rev-parse", "HEAD~2").strip()
+    )
+
+
+def test_two_spellings_of_one_accent_have_their_own_history(tmp_path):
+    """é as one character, and as e with a combining accent, are two files to git. macOS git rewrites the second to
+    the first in its arguments, and one page's edit would then hide behind the other's history."""
+    root = tmp_path / "nfd"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    # As a clone made on a Mac is set up; the paths go straight to the index, as a Mac's disk may hold only one.
+    git(root, "config", "core.precomposeunicode", "true")
+    one, two = "caf\u00e9.md", "cafe\u0301.md"
+
+    first = _commit_index(root, {one: _guide("one"), two: _guide("two")})
+    second = _commit_index(root, {two: _guide("two", "Edited.")})
+    assert _last_change(root, one).commit == first
+    assert _last_change(root, two).commit == second
+    # ctx status: the second page now reads as the first did, which is a change to it.
+    third = _commit_index(root, {two: _guide("one")})
+    assert status.seen_changes(Repo(root, ref=third), first, [two]) == [two]
+
+
+@pytest.mark.skipif(not shutil.which("ssh-keygen"), reason="needs ssh-keygen to sign")
+def test_a_signed_commit_is_read_when_git_is_set_to_show_signatures(tmp_path):
+    """`log.showSignature` puts the signature check in git log's output, ahead of what ctx asked for."""
+    root, key = tmp_path / "signed", tmp_path / "key"
+    root.mkdir()
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True
+    )
+    public = key.with_suffix(".pub").read_text()
+    (tmp_path / "signers").write_text(f"t@example.com {public}")
+    git(root, "init", "-q", "-b", "main")
+    for name, value in {
+        "user.email": "t@example.com",
+        "gpg.format": "ssh",
+        "user.signingkey": str(key.with_suffix(".pub")),
+        "gpg.ssh.allowedSignersFile": str(tmp_path / "signers"),
+        "log.showSignature": "true",
+    }.items():
+        git(root, "config", name, value)
+    (root / "a.md").write_text(_guide("a"))
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-S", "-m", f"start {integrations.CTX_COMMIT}")
+    assert "signature" in git(root, "log", "--format=%s")
+    head = git(root, "rev-parse", "HEAD").strip()
+    assert _last_change(root, "a.md").commit == head
+    assert integrations.ctx_committed(root, "a.md")
+    assert integrations.only_ctx_history(root)
+
+
+def _commit_index(root: Path, files: dict[str, str]) -> str:
+    """Commit `files` through the index alone, as a Mac's disk refuses some names. `\\udce9` is the byte 0xe9."""
+    entries = b""
+    for path, text in files.items():
+        oid = gitrun.run(
+            ["-C", str(root), "hash-object", "-w", "--stdin"], input=text
+        ).stdout.strip()
+        entries += f"100644 {oid}\t{path}\0".encode(errors="surrogateescape")
+    gitrun.run(["-C", str(root), "update-index", "-z", "--index-info"], input=entries)
+    git(root, "commit", "-q", "-m", "c")
+    return git(root, "rev-parse", "HEAD").strip()
+
+
+def test_a_file_name_that_is_not_utf8_stops_no_command(tmp_path):
+    """Linux allows such a name, and one anywhere in the repo made every listing of a commit fail."""
+    root, base = _odd_repo(tmp_path)
+    head = _commit_index(
+        root, {"assets/\udcff.png": "x", "guides/caf\udce9.md": _guide("latin1")}
+    )
+    listed = sorted([*ODD, r"assets/\xff.png", r"guides/caf\xe9.md"])
+    for ref in ("HEAD", head):  # a branch name is listed on its own, a commit id once
+        repo = Repo(root, ref=ref)
+        assert repo.files() == sorted(["ctx.yaml", *listed]), ref
+        assert repo.changed(base) == listed, ref
+    assert set(status._changed(Repo(root), base)) == set(listed)
+    g = selection.Git(root)
+    assert sorted(selection.touched_pages(g, base, "HEAD")) == sorted(ODD)
+    said = CliRunner().invoke(cli.main, ["check", "--repo", str(root), "--ref", "HEAD"])
+    assert r"guides/caf\xe9.md  no frontmatter" in said.output
+
+
+def test_deploy_says_which_page_it_could_not_read(tmp_path):
+    """A page whose name is not UTF-8 cannot be named in DataHub: the rest are published, and a warning names it."""
+    pytest.importorskip("datahub.ingestion.source.github_documents.github_api")
+    from datahub.ingestion.run.pipeline import Pipeline
+
+    root, _ = _odd_repo(tmp_path)
+    _commit_index(root, {"guides/caf\udce9.md": _guide("latin1")})
+    rec = dp.recipe(
+        repo_path=root,
+        prefix="",
+        owner_repo="example-org/context",
+        branch="main",
+        ref="HEAD",
+        target={},
+        sink={"type": "file", "config": {"filename": str(tmp_path / "mcps.json")}},
+    )
+    rec["source"]["config"]["stateful_ingestion"] = {"enabled": False}
+    pipeline = Pipeline.create(rec)
+    pipeline.run()
+    source = pipeline.source
+    assert not source.report.failures
+    published = {d["path"] for d in source.documents if d["kind"] == "page"}
+    assert published == set(ODD)
+    [unread] = [
+        w for w in source.report.warnings if w.title == "Repository file not read"
+    ]
+    assert r"path=guides/caf\xe9.md" in list(unread.context)[0]
+
+
+def test_an_ignored_file_is_told_from_the_rest_whatever_its_path(tmp_path):
+    root, _ = _odd_repo(tmp_path)
+    (root / ".gitignore").write_text("*.bin\nguides/two*\n")
+    paths = ["a.bin", "guides/é x.bin", 'guides/"q".bin', "guides/ok é.md", ODD[1]]
+    assert gitrun.ignored(root, paths) == set(paths[:3])  # git tracks the last one
+    assert gitrun.ignored(root, paths, no_index=True) == {*paths[:3], ODD[1]}
+    assert gitrun.ignored(tmp_path, ["a.bin"]) == set()  # not a git repo
+
+
+def test_an_ignored_file_in_a_skill_is_left_out_whatever_its_path(tmp_path):
+    root, _ = _odd_repo(tmp_path)
+    skill = root / "skills" / "notes"
+    (skill / "assets").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: notes\ndescription: d\n---\nx\n")
+    (skill / "assets" / "café one.bin").write_bytes(b"\x00\x01")
+    (root / ".gitignore").write_text("*.bin\n")
+    repo = Repo(root)
+    assert agent_skills._bundle_files(repo, repo.files(), "skills/notes") == [
+        "skills/notes/SKILL.md"
+    ]
+
+
+def test_import_stages_what_git_does_not_ignore_whatever_the_path(tmp_path):
+    root, _ = _odd_repo(tmp_path)
+    (root / ".gitignore").write_text("guides/café*\n")
+    (root / "guides" / "café two.md").write_text("x\n")
+    (root / "guides" / "plain.md").write_text("x\n")
+    staged = cli._stage(root, "", ["guides/café two.md", "guides/plain.md"], [])
+    assert staged.count == 1
+    assert staged.notes == [
+        "not staged, as git ignores them (.gitignore): guides/café two.md"
+    ]
+
+
+def test_a_file_the_base_lacks_reads_as_missing_whatever_its_path(tmp_path):
+    """`ctx status` reads each new eval at the base; git answers `<ref>:<path> missing`, spaces and all."""
+    root, base = _odd_repo(tmp_path)
+    got = Repo(root)._read_at(base, [ODD[1], "ctx.yaml", ODD[0], "a b 12.yaml"])
+    assert got == {
+        ODD[1]: None,
+        "ctx.yaml": "exclude: []\n",
+        ODD[0]: None,
+        "a b 12.yaml": None,
+    }

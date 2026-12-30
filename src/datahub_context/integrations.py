@@ -311,14 +311,14 @@ def git_init_and_commit(
     """
     if not (target / ".git").exists():
         _run(["git", "init", "-q", "-b", "main"], target)
-    ignored = set(
-        _git(target, "check-ignore", "--no-index", "--", *paths).stdout.splitlines()
-    )
+    ignored = gitrun.ignored(target, paths, no_index=True)
     _run(["git", "add", "-f", "--", *paths], target)
     staged = _git(target, "diff", "--cached", "--quiet", "--", *paths)
     # Only what this run adds: a file committed on an earlier run is not news.
-    added = _git(target, "diff", "--cached", "--name-only", "--relative", "--", *paths)
-    ignored &= set(added.stdout.splitlines())
+    added = _git(
+        target, "diff", "--cached", "--name-only", "-z", "--relative", "--", *paths
+    )
+    ignored &= set(gitrun.names(added.stdout))
     committed = False
     if staged.returncode != 0 or not _has_commit(target):
         _run(["git", "commit", "-q", "-m", message, "--", *paths], target)
@@ -328,20 +328,11 @@ def git_init_and_commit(
 
 def _other_changes(target: Path, mine: set[str]) -> list[str]:
     out = _git(target, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
-    entries = out.split("\0")
-    other: list[str] = []
-    i = 0
-    while i < len(entries):
-        entry = entries[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        status, path = entry[:2], entry[3:]
-        if status[0] in "RC":
-            i += 1  # -z puts a rename's source in the next entry
-        if path not in mine:
-            other.append(f"{status} {path}")
-    return other
+    return [
+        f"{status} {path}"
+        for status, path in gitrun.status_entries(out)
+        if path not in mine
+    ]
 
 
 def _has_commit(target: Path) -> bool:
@@ -362,9 +353,11 @@ def deleted_in_git(target: Path, missing: list[str], ours: list[str]) -> dict[st
         _git(target, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
     )
     in_head = set(
-        _git(
-            target, "ls-tree", "-r", "--name-only", "--full-tree", "HEAD"
-        ).stdout.splitlines()
+        gitrun.names(
+            _git(
+                target, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"
+            ).stdout
+        )
     )
     prefix = _git(target, "rev-parse", "--show-prefix").stdout.strip()
     has_ctx = any(prefix + rel in in_head for rel in ours)
@@ -376,7 +369,9 @@ def deleted_in_git(target: Path, missing: list[str], ours: list[str]) -> dict[st
                 f"git checkout HEAD -- {rel}"
             )
             continue
-        sha = _git(target, "log", "-1", "--format=%h", "--", rel).stdout.strip()
+        sha = _git(
+            target, "log", "--no-show-signature", "-1", "--format=%h", "--", rel
+        ).stdout.strip()
         if sha:
             out[rel] = (
                 f"{rel} was deleted or moved in {sha}, so ctx left it out; to restore it: "
@@ -419,13 +414,15 @@ def ctx_committed(target: Path, rel: str) -> bool:
         return False
     if _git(target, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
         return False
-    subject = _git(target, "log", "-1", "--format=%s", "--", rel).stdout.strip()
+    subject = _git(
+        target, "log", "--no-show-signature", "-1", "--format=%s", "--", rel
+    ).stdout.strip()
     return subject.endswith(CTX_COMMIT)
 
 
 def only_ctx_history(target: Path) -> bool:
     """HEAD and everything before it are commits ctx init made: pushing it publishes nothing else."""
-    r = _git(target, "log", "--format=%s", "HEAD")
+    r = _git(target, "log", "--no-show-signature", "--format=%s", "HEAD")
     subjects = r.stdout.splitlines()
     return (
         r.returncode == 0

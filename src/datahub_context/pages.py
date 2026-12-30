@@ -495,7 +495,9 @@ class Repo:
         if snap is not None:
             names = snap.names
         elif self.ref:
-            names = self.git("ls-tree", "-r", "-z", "--name-only", self.ref).split("\0")
+            names = gitrun.names(
+                self.git("ls-tree", "-r", "-z", "--name-only", self.ref)
+            )
         else:
             names = [
                 str(p.relative_to(self.path))
@@ -512,9 +514,15 @@ class Repo:
 
     def changed(self, base: str) -> list[str]:
         """Files changed since the merge base with `base`, relative to the context root."""
-        names = self.git(
-            "diff", "--name-only", "--no-renames", f"{base}...{self.ref or 'HEAD'}"
-        ).split("\n")
+        names = gitrun.names(
+            self.git(
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                f"{base}...{self.ref or 'HEAD'}",
+            )
+        )
         return sorted(
             rel
             for n in names
@@ -557,7 +565,7 @@ class Repo:
                 self._skill_roots = skill_roots(self.files(), self.layout())
             return self._skill_roots
         try:
-            names = self.git("ls-tree", "-r", "--name-only", ref).split("\n")
+            names = gitrun.names(self.git("ls-tree", "-r", "-z", "--name-only", ref))
         except subprocess.CalledProcessError:
             return []
         rels = [n[len(self.prefix) :] for n in names if n.startswith(self.prefix)]
@@ -646,8 +654,8 @@ class Repo:
                 return now_files
             if base_files is None:
                 try:
-                    names = self.git("ls-tree", "-r", "--name-only", str(base)).split(
-                        "\n"
+                    names = gitrun.names(
+                        self.git("ls-tree", "-r", "-z", "--name-only", str(base))
                     )
                 except subprocess.CalledProcessError:
                     names = []
@@ -696,9 +704,10 @@ class Repo:
         pos = 0
         for r in rels:
             nl = data.index(b"\n", pos)
-            header = data[pos:nl].decode().split()
+            header = data[pos:nl].split()
             pos = nl + 1
-            if len(header) < 3 or header[1] == "missing":
+            # `<oid> blob <size>`, or `<ref>:<path> missing`, where the path may hold spaces.
+            if len(header) != 3 or not header[2].isdigit():
                 out[r] = None
                 continue
             size = int(header[2])
