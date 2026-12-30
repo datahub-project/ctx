@@ -167,17 +167,10 @@ def _bundle_files(repo: Repo, files: list[str], root: str) -> list[str]:
     if repo.ref or not mine:
         return mine
     try:
-        done = gitrun.run(
-            ["-C", str(repo.path), "check-ignore", "--stdin"],
-            input="\n".join(repo.prefix + f for f in mine),
-            check=False,
-        )
+        ignored = gitrun.ignored(repo.path, [repo.prefix + f for f in mine])
     except OSError:
         return mine
-    if done.returncode not in (0, 1):  # not a git repo: nothing is ignored
-        return mine
-    ignored = {n[len(repo.prefix) :] for n in done.stdout.splitlines()}
-    return [f for f in mine if f not in ignored]
+    return [f for f in mine if repo.prefix + f not in ignored]
 
 
 def ids(repo: Repo) -> set[str]:

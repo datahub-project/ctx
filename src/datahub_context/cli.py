@@ -1222,7 +1222,7 @@ def _stage(
         inside = _git_run(repo_path, "rev-parse", "--is-inside-work-tree")
         if inside.returncode != 0 or inside.stdout.strip() != "true":
             return _Staged()
-        ignored = set(_git_run(repo_path, "check-ignore", "--", *paths).stdout.split())
+        ignored = gitrun.ignored(repo_path, paths)
         if ignored:
             out.notes.append(
                 f"not staged, as git ignores them (.gitignore): {', '.join(sorted(ignored))}"
@@ -6923,8 +6923,6 @@ def _uncommitted(repo: Any) -> list[str]:
     HEAD does not read."""
     try:
         out = repo.git(
-            "-c",
-            "core.quotePath=false",
             "status",
             "--porcelain",
             "-z",
@@ -6934,17 +6932,9 @@ def _uncommitted(repo: Any) -> list[str]:
         )
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
-    paths: list[str] = []
-    items = iter(out.split("\0"))
-    for item in items:
-        if len(item) < 4:
-            continue
-        paths.append(item[3:])
-        if "R" in item[:2] or "C" in item[:2]:
-            next(items, None)  # -z puts a rename's source after its destination
     return [
         p
-        for p in paths
+        for _, p in gitrun.status_entries(out)
         if p.startswith(repo.prefix) and not repo.excluded(p[len(repo.prefix) :])
     ]
 

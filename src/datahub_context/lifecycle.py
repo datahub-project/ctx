@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from datahub_context import gitrun
+
 STATUSES = ("draft", "stable", "deprecated")
 MIN_STATUSES = ("draft", "stable")
 ON_CONTENT_CHANGE = ("keep", "flag", "revoke")
@@ -268,10 +270,10 @@ def _moved_from(
     if not page_id:
         return None
     try:
-        hits = git("grep", "-l", "-F", "-e", page_id, f"{commit}^", "--", "*.md")
+        hits = git("grep", "-l", "-z", "-F", "-e", page_id, f"{commit}^", "--", "*.md")
     except Exception:  # noqa: BLE001 - git grep exits 1 when nothing matches
         return None
-    for line in filter(None, hits.split("\n")):
+    for line in gitrun.names(hits):
         old = line.split(":", 1)[1] if ":" in line else line
         if old == path or show(commit, old) is not None:
             continue  # still there: not moved by this commit
@@ -279,6 +281,25 @@ def _moved_from(
         if _page_id(text) == page_id and text is not None:
             return old, text
     return None
+
+
+def _history(out: str) -> list[tuple[str, int, tuple[str, str] | None]]:
+    """(commit, its time, (the page's path in its parent, its path in it)) for each commit in the output of `git log
+    -z --follow --name-status --format='@@%H %ct'`. No paths for a commit it lists no file for."""
+    commits: list[tuple[str, int, tuple[str, str] | None]] = []
+    items = iter(gitrun.names(out))
+    for item in items:
+        # A path is only ever read right after its status, so one that looks like a header is not taken for it.
+        word = item.lstrip("\n")
+        if word.startswith("@@"):
+            commit, seconds = word[2:].split()
+            commits.append((commit, int(seconds), None))
+            continue
+        old = next(items, "")
+        new = next(items, "") if word.startswith(("R", "C")) else old
+        if commits:
+            commits[-1] = (*commits[-1][:2], (old, new))
+    return commits
 
 
 def last_change(
@@ -297,19 +318,22 @@ def last_change(
     """
     shallow: bool | None = None
     out = git(
-        "log", "-M", "--follow", "--name-status", "--format=@@%H %ct", ref, "--", path
+        *gitrun.EXACT_PATH,
+        "log",
+        # A user's `log.showSignature` puts the check of a signed commit in the output, ahead of its header.
+        "--no-show-signature",
+        "-z",
+        "-M",
+        "--follow",
+        "--name-status",
+        "--format=@@%H %ct",
+        ref,
+        "--",
+        path,
     )
     current = path
-    for chunk in out.split("@@")[1:]:
-        lines = [ln for ln in chunk.split("\n") if ln.strip()]
-        commit, seconds = lines[0].split()
-        here, old = current, current
-        for status in lines[1:]:
-            parts = status.split("\t")
-            if parts[0].startswith(("R", "C")) and len(parts) == 3:
-                old, here = parts[1], parts[2]
-            elif len(parts) == 2:
-                here = old = parts[1]
+    for commit, seconds, paths in _history(out):
+        old, here = paths or (current, current)
         current = old  # older commits know the page by its old path
         now = show(commit, here)
         if now is None:
@@ -321,7 +345,7 @@ def last_change(
             if found:
                 moved, before = found
                 if view(here, before) != view(here, now):
-                    return Change(commit, int(seconds), before, moved)
+                    return Change(commit, seconds, before, moved)
                 current = moved
                 continue
             # Added in this commit, unless the clone is shallow and its history stops here.
@@ -332,9 +356,9 @@ def last_change(
                 and not git("rev-list", "--parents", "-n", "1", commit).split()[1:]
             ):
                 return None
-            return Change(commit, int(seconds), None)
+            return Change(commit, seconds, None)
         if view(here, before) != view(here, now):
-            return Change(commit, int(seconds), before, moved)
+            return Change(commit, seconds, before, moved)
     return None
 
 

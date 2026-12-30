@@ -15,6 +15,7 @@ from datahub_context import (
     agent_skills,
     codeowners,
     eval_version,
+    gitrun,
     ruleset,
     standard,
     standards,
@@ -157,7 +158,7 @@ def seen_changes(repo: Repo, base: str | None, changed: list[str]) -> list[str]:
         )
         if same:
             try:
-                old = repo.git("show", f"{base}:{repo.prefix}{rel}")
+                old = repo.git(*gitrun.EXACT_PATH, "show", f"{base}:{repo.prefix}{rel}")
             except subprocess.CalledProcessError:
                 old = None
             if same(old, repo.read(rel)):
@@ -182,14 +183,15 @@ def _changed(repo: Repo, base: str | None) -> list[str]:
     try:
         if base:
             raw |= set(
-                repo.git("diff", "--name-only", "--no-renames", f"{base}...HEAD").split(
-                    "\n"
+                gitrun.names(
+                    repo.git(
+                        "diff", "--name-only", "-z", "--no-renames", f"{base}...HEAD"
+                    )
                 )
             )
         # -uall lists each untracked file, not just its new directory
-        for line in repo.git("status", "--porcelain", "-uall").splitlines():
-            if line.strip():
-                raw.add(line[3:].split(" -> ")[-1].strip('"'))
+        out = repo.git("status", "--porcelain", "-z", "-uall")
+        raw |= {path for _, path in gitrun.status_entries(out)}
     except (subprocess.CalledProcessError, FileNotFoundError):
         pass  # not a git repo (yet)
     prefix = repo.prefix

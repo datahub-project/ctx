@@ -1545,8 +1545,8 @@ class LocalGitClient:
         out = []
         self.index_file_paths = set()
         # <mode> blob <sha> <size>\t<path>; the blob sha is the one GitHub's tree API reports.
-        for line in self._git("ls-tree", "-r", "-l", self.ref).splitlines():
-            meta, path = line.split("\t", 1)
+        for entry in gitrun.names(self._git("ls-tree", "-r", "-z", "-l", self.ref)):
+            meta, path = entry.split("\t", 1)
             _, kind, sha, size = meta.split()
             if kind == "blob" and posixpath.basename(path) == "index.md":
                 self.index_file_paths.add(path)

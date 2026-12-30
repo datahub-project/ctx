@@ -61,7 +61,7 @@ class Git:
 
     def show(self, ref: str, path: str) -> str | None:
         try:
-            return self("show", f"{ref}:{path}")
+            return self(*gitrun.EXACT_PATH, "show", f"{ref}:{path}")
         except subprocess.CalledProcessError:
             return None  # not at this ref
 
@@ -294,7 +294,7 @@ def touched_pages(
     git: Git, base: str, head: str, prefix: str = "", layout: Layout | None = None
 ) -> dict[str, dict]:
     """Pages the change touches: {path: {id, kind, tables}}."""
-    paths = git("diff", "--name-only", f"{base}...{head}").split()
+    paths = gitrun.names(git("diff", "--name-only", "-z", f"{base}...{head}"))
     return staged_pages(lambda p: git.show(head, p), paths, layout, prefix)
 
 
@@ -305,14 +305,14 @@ def touched_skills(
     (a change may delete one). An eval that covers the skill is affected (SPEC §8.1, §11)."""
     paths = [
         p[len(prefix) :]
-        for p in git("diff", "--name-only", f"{base}...{head}").split()
+        for p in gitrun.names(git("diff", "--name-only", "-z", f"{base}...{head}"))
         if p.startswith(prefix)
     ]
     if not paths:
         return set()
     roots: set[str] = set()
     for ref in (head, base):
-        names = git("ls-tree", "-r", "--name-only", ref).split()
+        names = gitrun.names(git("ls-tree", "-r", "-z", "--name-only", ref))
         roots |= set(
             skill_roots(
                 [n[len(prefix) :] for n in names if n.startswith(prefix)], layout
@@ -387,7 +387,7 @@ def not_read_evals(git: Git, head: str, prefix: str = "") -> list[dict[str, str]
     """The eval files at `head` ctx cannot read (§5.2: a version it does not read, or an `eval:` id with another
     `kind`), each {id, path, why}: never run, so never a pass or a fail."""
     out = []
-    for p in git("ls-tree", "-r", "--name-only", head).split():
+    for p in gitrun.names(git("ls-tree", "-r", "-z", "--name-only", head)):
         if not context_file(p, prefix, (".yaml", ".yml")):
             continue
         doc = git.yaml_at(head, p)
@@ -524,9 +524,9 @@ def affected_evals(
     also covers its domain (`eval_covers`), so a changed domain or gotcha page selects it."""
     tables = id_keys(tables)
     evals, new = [], []
-    changed = set(git("diff", "--name-only", f"{base}...{head}").split())
+    changed = set(gitrun.names(git("diff", "--name-only", "-z", f"{base}...{head}")))
     rules = {base: codeowners_at(git, base), head: codeowners_at(git, head)}
-    listing = git("ls-tree", "-r", "--name-only", head).split()
+    listing = gitrun.names(git("ls-tree", "-r", "-z", "--name-only", head))
     # A bundle's files are the skill's, never an eval: `Repo.pages` skips them too.
     bundles = skill_roots(
         [p[len(prefix) :] for p in listing if p.startswith(prefix)], layout
@@ -593,14 +593,16 @@ def affected_evals(
 def changed_evals(git: Git, base: str, head: str, prefix: str = "") -> list[dict]:
     """Evals a change adds or edits, as the change has them: in an eval-only change, each runs once on main. A
     change to a `.sql` file an eval's `reference_query` names is a change to that eval (§5.1)."""
-    changed = git("diff", "--name-only", "--diff-filter=AM", f"{base}...{head}").split()
+    changed = gitrun.names(
+        git("diff", "--name-only", "-z", "--diff-filter=AM", f"{base}...{head}")
+    )
     sql = {p for p in changed if context_file(p, prefix, (".sql",))}
     candidates = list(changed)
     for folder in sorted({os.path.dirname(p) for p in sql}):
         listing = git(
-            "ls-tree", "--name-only", head, "--", f"{folder}/" if folder else "."
+            "ls-tree", "-z", "--name-only", head, "--", f"{folder}/" if folder else "."
         )
-        candidates += [p for p in listing.split() if p not in candidates]
+        candidates += [p for p in gitrun.names(listing) if p not in candidates]
     out = []
     rules = codeowners_at(git, head)
     for p in candidates:
