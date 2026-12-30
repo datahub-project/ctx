@@ -472,32 +472,43 @@ def test_datahubs_source_reads_each_contract_at_the_deployed_commit_by_its_repo_
     assert any("not a url" in why for why in source.links_not_written[path])
 
 
-def test_a_glossary_term_a_contract_names_is_never_created(tmp_path):
-    """A contract names glossary terms (a column's classification) and defines none. No key aspect goes out for
-    one, so DataHub does not create the term and ctx's stale removal never soft-deletes a term once no contract
-    names it."""
-    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
-    classified = ORDERS.replace(
-        "        logicalType: string\n",
-        "        logicalType: string\n        classification: restricted\n",
-    )
-    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": classified})
-    assert not _failures(source)
-    assert "urn:li:glossaryTerm:classification-restricted" in mcps
-    assert [
-        m["entityUrn"]
-        for m in json.loads(mcps)
-        if m.get("aspectName") == "glossaryTermKey"
-    ] == []
+# What a contract names and never defines: (the column's line, the URN it names, the warning that lists it).
+TERMS = (
+    "classification: restricted{n}",
+    "urn:li:glossaryTerm:classification-restricted{n}",
+    "Glossary terms kept",
+)
+TAGS = ("tags: [shared{n}]", "urn:li:tag:shared{n}", "Tags kept")
+names_terms_or_tags = pytest.mark.parametrize(
+    "line, urn, title", [TERMS, TAGS], ids=["terms", "tags"]
+)
 
 
-def _classified(columns: int = 1) -> str:
-    """ORDERS with this many columns, each classified `restricted` (a glossary term the contract names)."""
+def _naming(line: str, columns: int = 1) -> str:
+    """ORDERS with this many columns, each with `line`, which names a glossary term or a tag."""
     props = "".join(
-        f"      - name: c{n}\n        logicalType: string\n        classification: restricted{n}\n"
+        f"      - name: c{n}\n        logicalType: string\n        {line.format(n=n)}\n"
         for n in range(columns)
     )
     return CONTRACT + "schema:\n  - name: orders\n    properties:\n" + props
+
+
+def _classified(columns: int = 1) -> str:
+    return _naming(TERMS[0], columns)
+
+
+@names_terms_or_tags
+def test_a_glossary_term_or_tag_a_contract_names_is_never_created(
+    tmp_path, line, urn, title
+):
+    """A contract names glossary terms (a column's classification) and tags, and defines neither. No key aspect goes
+    out for one, so DataHub does not create it and ctx's stale removal never soft-deletes it once no contract
+    names it."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    source, mcps = _deploy(tmp_path, {"contracts/orders.yaml": _naming(line)})
+    assert not _failures(source)
+    assert urn.format(n=0) in mcps
+    assert urn.format(n=0) not in {m["entityUrn"] for m in json.loads(mcps)}
 
 
 class _Stateful:
@@ -526,9 +537,15 @@ class _Stateful:
         subprocess.run([*git, "add", "-A"], cwd=self.root, check=True)
         subprocess.run([*git, "commit", "-qm", "change"], cwd=self.root, check=True)
 
-    def deploy(self, run: str, earlier_ctx: bool = False, target: dict | None = None):
+    def deploy(
+        self,
+        run: str,
+        earlier_ctx: bool = False,
+        target: dict | None = None,
+        source: dict | None = None,
+    ):
         """(the source, the URNs soft-deleted). `earlier_ctx` deploys as ctx did before it dropped the glossary
-        term key aspects the framework adds."""
+        term and tag key aspects the framework adds. `source` is added to the source's own settings."""
         import types
 
         from datahub.ingestion.run.pipeline import Pipeline
@@ -552,6 +569,7 @@ class _Stateful:
                 "config": {"filename": str(self.tmp / "state.json")},
             },
         }
+        rec["source"]["config"].update(source or {})
         pipeline = Pipeline.create(rec)
         source = pipeline.source
         if earlier_ctx:
@@ -567,36 +585,101 @@ class _Stateful:
         return source, removed
 
 
-def test_a_glossary_term_an_earlier_deploy_recorded_is_kept_and_listed(tmp_path):
-    """Earlier deploys recorded each term a contract, page or metric named as their own, so stale removal would
-    soft-delete it on the first deploy that no longer records it, a term someone else defined included. It is kept
-    and listed instead; what ctx does own, a removed contract's dataset, is still removed."""
+def _listed(source, title: str) -> list[str]:
+    """The URNs the warning with this title lists, over all its entries."""
+    entries = [c for w in source.report.warnings if w.title == title for c in w.context]
+    assert all(len(e) <= 1000 for e in entries), "DataHub cuts a longer one off"
+    return [u for e in entries for u in e.split(": ", 1)[-1].split(", ")]
+
+
+def _recorded(source) -> list[str]:
+    """The URNs this run's checkpoint records as its own."""
+    job = source.stale_entity_removal_handler.job_id
+    return source.state_provider.get_current_checkpoint(job).state.urns
+
+
+@names_terms_or_tags
+def test_a_glossary_term_or_tag_an_earlier_deploy_recorded_is_kept_and_listed(
+    tmp_path, line, urn, title
+):
+    """Earlier deploys recorded each term and tag a contract, page or metric named as their own, so stale removal
+    would soft-delete it on the first deploy that no longer records it, one someone else defined included. Each is
+    kept and listed instead. What ctx does own, a removed contract's dataset, is still removed: thirty of them gone
+    from the state at once do not count as entities changed, which would trip stale removal's fail-safe."""
     pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
-    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified()})
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _naming(line, 30)})
     repo.deploy("first", earlier_ctx=True)
     repo.commit({"contracts/orders.yaml": None})
     source, removed = repo.deploy("second")
+    assert not source.report.failures
     assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in removed
-    assert "urn:li:glossaryTerm:classification-restricted0" not in removed
-    kept = {w.title: list(w.context) for w in source.report.warnings}
-    assert kept["Glossary terms kept"] == [
-        "urn:li:glossaryTerm:classification-restricted0"
-    ]
+    names = {urn.format(n=n) for n in range(30)}
+    assert not names & set(removed)
+    assert sorted(_listed(source, title)) == sorted(names)
+    # Listed once: they have left the state.
+    source, removed = repo.deploy("third")
+    assert removed == []
+    assert _listed(source, title) == []
 
 
-def test_terms_an_earlier_deploy_recorded_and_still_named_do_not_trip_the_fail_safe(
-    tmp_path,
+@names_terms_or_tags
+def test_a_recorded_term_or_tag_the_repo_still_names_leaves_the_state_too(
+    tmp_path, line, urn, title
 ):
-    """A term still named stays in the state: were it left out, stale removal would count every recorded term as
-    changed, and past its fail-safe threshold fail this deploy and every one after it."""
+    """The run cannot tell which ones the repo still names, so it forgets them all, with no failure and nothing
+    removed. An earlier ctx run after that finds none of them to remove either."""
     pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
-    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _classified(30)})
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _naming(line, 30)})
     repo.deploy("first", earlier_ctx=True)
-    for run in ("second", "third"):
+    for run, listed in (("second", 30), ("third", 0)):
         source, removed = repo.deploy(run)
         assert not source.report.failures, run
         assert removed == [], run
-        assert "Glossary terms kept" not in {w.title for w in source.report.warnings}
+        assert len(_listed(source, title)) == listed, run
+    repo.commit({"contracts/orders.yaml": None})
+    _, removed = repo.deploy("rolled-back", earlier_ctx=True)
+    assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in removed
+    assert not {urn.format(n=n) for n in range(30)} & set(removed)
+
+
+@names_terms_or_tags
+def test_recorded_terms_and_tags_are_kept_through_a_deploy_that_fails(
+    tmp_path, line, urn, title
+):
+    """A failure skips stale removal and carries the last state over, without the terms and tags: the deploy that
+    recovers removes none of them and does not list them again."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _naming(line)})
+    repo.deploy("first", earlier_ctx=True)
+    repo.commit({"contracts/orders.yaml": "kind: DataContract\nschema: 3\n"})
+    source, removed = repo.deploy("second")
+    assert source.report.failures
+    assert removed == []
+    assert _listed(source, title) == [urn.format(n=0)]
+    assert urn.format(n=0) not in _recorded(source)
+    repo.commit({"contracts/orders.yaml": None})
+    source, removed = repo.deploy("third")
+    assert not source.report.failures
+    assert "urn:li:dataset:(urn:li:dataPlatform:odcs,orders.orders,PROD)" in removed
+    assert urn.format(n=0) not in removed
+    assert _listed(source, title) == []
+
+
+def test_recorded_terms_and_tags_leave_the_state_past_the_sources_file_limit(
+    tmp_path,
+):
+    """Past `max_files` the source reads part of the repo, and copies the last deploy's whole state into this one's
+    so nothing it did not read is removed. The terms and tags are gone from it by then."""
+    pytest.importorskip("datahub.ingestion.source.odcs.odcs_source")
+    line, urn, title = TAGS
+    repo = _Stateful(tmp_path, {"contracts/orders.yaml": _naming(line)})
+    repo.commit({"more.md": "# More\n\nA second page.\n"})
+    repo.deploy("first", earlier_ctx=True)
+    source, removed = repo.deploy("second", source={"max_files": 1})
+    assert removed == []
+    assert _listed(source, title) == [urn.format(n=0)]
+    assert any(u.startswith("urn:li:document:") for u in _recorded(source))
+    assert urn.format(n=0) not in _recorded(source)
 
 
 def test_a_data_contract_the_source_keeps_is_kept_by_ctxs_stale_removal(
