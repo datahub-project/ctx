@@ -5,7 +5,7 @@ import difflib
 
 import yaml
 
-from datahub_context import cutover
+from datahub_context import cutover, deploy
 from datahub_context.datahub import Document
 from datahub_context.identity import Backlink, file_urn
 from datahub_context.importer import import_git_guides
@@ -146,6 +146,9 @@ def test_reconcile_classifies_every_document(tmp_path, monkeypatch):
     assert [u["urn"] for u in plan.unpublish] == ["urn:li:document:copy"]
     assert plan.blocked_by_review == ["domains/rev/guides/revenue.md"]
     assert "path_prefix" in plan.recipe and "sync_back" in plan.recipe
+    # The connector's default would leave out every page after the first 500.
+    config = yaml.safe_load(plan.recipe)["source"]["config"]
+    assert config["max_files"] == deploy.MAX_FILES
 
 
 def _grown_page():

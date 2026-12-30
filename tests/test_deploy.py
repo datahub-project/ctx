@@ -123,6 +123,39 @@ def test_dry_run_publishes_with_the_connectors_urns(clone, tmp_path):
     )
 
 
+def test_every_page_of_a_large_repo_is_published(tmp_path):
+    """The connector stops at the first 500 files by default: the rest never reached DataHub, and since it then keeps
+    every earlier document, no removed page was removed either. The deploy succeeded."""
+    pytest.importorskip(
+        "datahub.ingestion.source.github_documents.github_documents_source"
+    )
+    from datahub.ingestion.run.pipeline import Pipeline
+
+    root = tmp_path / "large"
+    (root / "guides").mkdir(parents=True)
+    pages = {f"guides/g{n:03}.md" for n in range(505)}
+    for path in pages:
+        (root / path).write_text(f"# {path}\n\nText.\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
+    rec = dp.recipe(
+        repo_path=root,
+        prefix="",
+        owner_repo="example-org/context",
+        branch="main",
+        ref="HEAD",
+        target={},
+        sink={"type": "file", "config": {"filename": str(tmp_path / "mcps.json")}},
+    )
+    rec["source"]["config"]["stateful_ingestion"] = {"enabled": False}
+    pipeline = Pipeline.create(rec)
+    pipeline.run()
+    source = pipeline.source
+    assert {d["path"] for d in source.documents if d["kind"] == "page"} == pages
+    assert not source.report.files_truncated_by_limit
+
+
 def test_the_source_lists_every_document_it_publishes(clone, tmp_path):
     """The repo's root, each folder and each page, with the URN each publishes to: what ctx deploy lists."""
     pytest.importorskip(

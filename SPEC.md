@@ -1528,6 +1528,9 @@ value is invalid (DPL002); doctor still checks every privilege, since merges nee
 - Document URNs, the folder hierarchy (a folder document per directory, under a repo root document), the
   `github_*` and `import_source_id` properties, the blob SHAs and the change detection are the connector's, so a
   repo can move between `ctx deploy` and the managed connector without duplicates.
+- Every page is published, in a repo of up to 1,000,000. The connector's own `max_files` stops at the first 500 files
+  by default, with a warning, and then removes nothing; ctx raises it, here and in the recipe `ctx cutover plan`
+  writes.
 - Pages removed from the repo are removed from DataHub by the connector's stateful cleanup (pipeline
   `ctx-deploy-<owner>-<repo>`).
 - Glossary terms and tags are named, never written: a page, metric or contract that names one does not create it, and
