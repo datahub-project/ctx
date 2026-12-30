@@ -3379,6 +3379,10 @@ def checkpoint_urn(owner_repo: str) -> str:
     return f"urn:li:dataJob:(urn:li:dataFlow:(datahub,{pipeline_name(owner_repo)},prod),{CHECKPOINT_JOB})"
 
 
+# The connector imports only the first 500 files unless told otherwise, and still succeeds.
+MAX_FILES = 1_000_000
+
+
 def recipe(
     *,
     repo_path: Path,
@@ -3409,6 +3413,7 @@ def recipe(
         "ref": ref,
         "context_prefix": prefix,
         "file_extensions": [".md"],
+        "max_files": MAX_FILES,
         # On unless the datahub target sets `okf: false`; the server must have the okfProperties aspect
         # (DataHub 1.10 or later, DataHub Cloud 2.4.4 or later). Every page is an OKF concept (SPEC §1); the context root is the bundle even
         # before its index.md carries okf_version.

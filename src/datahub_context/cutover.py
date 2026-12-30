@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
+from datahub_context.deploy import MAX_FILES
 from datahub_context.identity import file_source_id
 
 
@@ -37,7 +38,7 @@ def recipe(repo: str, branch: str, root: str, connection: str) -> str:
                 "branch": branch,
                 "path_prefix": root.strip("/. "),
                 "file_extensions": [".md"],
-                "max_files": 2000,
+                "max_files": MAX_FILES,
                 "stateful_ingestion": {"enabled": True, "remove_stale_metadata": True},
                 "sync_back": {"enabled": True, "mode": "pull_request"},
             },
