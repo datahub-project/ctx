@@ -150,11 +150,13 @@ ctx deploy                                        # publish it
 
 **4. Publish on every merge**
 
-Push the repo to GitHub, then store the secrets and require the checks on `main`:
+Push the repo to GitHub, then store the secrets and protect `main`, so it needs passing checks and a code-owner review:
 
 ```bash
 ctx init . --github acme/context --set-secrets --protect
 ```
+
+Use a service account's token, because CI publishes as that user.
 
 The workflows `ctx init` wrote now run these steps for you. Merges only preview what they would publish. When the preview
 looks right, set `deploy: merge` in `ctx.yaml` to publish for real.
@@ -241,7 +243,7 @@ acme-context/
 ├── runbooks/
 ├── schemas/                  # JSON schemas for the frontmatter, for editors
 ├── .claude/skills/           # ctx-author, ctx-connect, ctx-import
-└── .github/workflows/        # ctx-check, ctx-test, ctx-deploy, ctx-drift
+└── .github/workflows/        # ctx-check, ctx-test, ctx-test-labels, ctx-deploy, ctx-drift
 ```
 
 Besides guides and table pages, a repo holds decisions, runbooks, routing and policy pages, metrics and semantic
@@ -304,7 +306,7 @@ exit codes, the rules and the evals. [docs/plugins.md](https://github.com/datahu
 ## Telemetry
 
 ctx sends anonymous usage and failure counts so its maintainers can fix what breaks. It is on by default, in CI too.
-It never sends names, paths, URLs, page text, questions, answers or SQL; it does send a hashed repo id and a random
+It never sends names, paths, URLs, page text, questions, answers or SQL; it does send an anonymous repo id and a random
 machine id. By default, its requests carry your IP address, as any web request does, and an approximate location is
 derived from it. Turn it off with `CTX_TELEMETRY_ENABLED=false`, `DATAHUB_TELEMETRY_ENABLED=false` or
 `DO_NOT_TRACK=1`.
