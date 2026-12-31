@@ -12,7 +12,6 @@
 <p align="center">
   <a href="#quick-start"><b>Quick start</b></a> ·
   <a href="https://docs.datahub.com/docs/features/feature-guides/context/context-as-code"><b>Docs</b></a> ·
-  <a href="https://youtu.be/KY5n2zPDJ8w?t=540"><b>Watch the walkthrough</b></a> ·
   <a href="https://datahub.com/slack"><b>Slack</b></a>
 </p>
 
@@ -47,9 +46,22 @@ unreviewed and untested.
   and people find them.
 - **Ready for coding agents:** every repo comes with [skills and instructions](#use-it-with-your-coding-agent) for them.
 
+<table>
+  <tr>
+    <td>
+      <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><img width="260" src="https://i.ytimg.com/vi/KY5n2zPDJ8w/maxresdefault.jpg" alt="DataHub Town Hall, December 10, 2026: Context, in the open" /></a>
+    </td>
+    <td>
+      <b>New to ctx? Watch the launch</b><br /><br />
+      See the problem it solves, a walkthrough, and what it's like to use from a team using it.<br /><br />
+      <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><b>▶ Watch on YouTube</b></a>
+    </td>
+  </tr>
+</table>
+
 ## Quick start
 
-You need Python 3.11 or later. You don't need DataHub.
+You need Python 3.11 or later. You don't need DataHub. ctx is in public beta.
 
 **1. Install ctx**
 
@@ -193,18 +205,6 @@ ctx works offline in any git repo. Publishing needs a DataHub, open source or Da
 | `deploy`, `doctor`, `reconcile`, `import datahub`, `init --from-datahub`, the drift check | Any DataHub. Publishing a page's OKF frontmatter needs DataHub 1.10 or later; on an earlier version, set `okf: false` and pages publish without it. |
 | The evals in `ctx test` | An eval harness, installed next to ctx. DataHub Cloud provides one, which asks your DataHub's analytics agent; [docs/plugins.md](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md) shows how to write one. |
 | Evals that `ctx deploy` publishes for DataHub to run on a schedule; `ctx import evals` from DataHub | DataHub Cloud |
-
-## Watch the launch
-
-ctx is in public beta. We introduced it at the DataHub Town Hall on December 10, 2026, the day 0.1.0 came out.
-
-| Start at | What you'll see |
-|---|---|
-| [5:09](https://youtu.be/KY5n2zPDJ8w?t=309) | The problem: an agent that counts bots as users |
-| [9:00](https://youtu.be/KY5n2zPDJ8w?t=540) | A quick walkthrough of ctx |
-| [11:00](https://youtu.be/KY5n2zPDJ8w?t=660) | What it's like to use, from a team using it |
-| [20:58](https://youtu.be/KY5n2zPDJ8w?t=1258) | How it works in detail |
-| [25:17](https://youtu.be/KY5n2zPDJ8w?t=1517) | Getting started |
 
 ## Open standards
 
