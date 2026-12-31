@@ -1,22 +1,18 @@
 <p align="center">
-  <a href="https://datahub.com">
-    <img alt="DataHub" src="https://raw.githubusercontent.com/datahub-project/static-assets/main/imgs/datahub-logo-color-mark.svg" height="90" />
-  </a>
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/d8f9a3a5e1b35ab66c82135568d717a58f05dba1/docs/images/banner.png" alt="ctx, by DataHub. Teach your AI agents what only your team knows." />
 </p>
 
-<h1 align="center">Teach your AI agents what only your team knows</h1>
+<h1 align="center">Context as Code (<code>ctx</code>)</h1>
 
 <p align="center">
-  <b>ctx</b> is an open source CLI from DataHub for context as code.<br />
-  Manage context the way you manage code, on top of open standards: write it in git, check it, test it, publish it.
+  An open source CLI from DataHub to manage context the way you manage code, on top of open standards.<br />
+  <b>Write it in git. Check it. Test it. Publish it.</b>
 </p>
 
 <p align="center">
-  <a href="#try-it-in-five-minutes"><b>Try it</b></a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
   <a href="https://docs.datahub.com/docs/features/feature-guides/context/context-as-code"><b>Docs</b></a> ·
-  <a href="https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart"><b>Open source quickstart</b></a> ·
-  <a href="https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart-cloud"><b>Cloud quickstart</b></a> ·
-  <a href="https://youtu.be/KY5n2zPDJ8w?t=540"><b>Watch the launch</b></a> ·
+  <a href="https://youtu.be/KY5n2zPDJ8w?t=540"><b>Watch the walkthrough</b></a> ·
   <a href="https://datahub.com/slack"><b>Slack</b></a>
 </p>
 
@@ -26,67 +22,43 @@
   <a href="https://github.com/datahub-project/ctx/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-<p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/before-after.png" alt="The same question asked twice. Without ctx, the agent guesses the columns and counts test accounts. With ctx, it follows the team's guide, using churned_at and ignoring test accounts." />
-</p>
-
-<p align="center"><i>An example: the same question, before and after the team writes down how it counts churn.</i></p>
-
 ## Why ctx
 
 An analytics agent is only as good as what it knows about your data: which table to use, which filter everyone
 forgets, what "active" means here. That knowledge usually lives in wikis, Slack threads and people's heads,
 unreviewed and untested.
 
-With `ctx` it lives in git, as plain files in open formats: guides, table notes, gotchas, decisions, runbooks and
-metric definitions, plus **evals**, questions with a known answer that show whether the context works.
+**ctx puts it in git, where it can be reviewed and tested.**
 
-- **Every edit is checked**, offline and in under a second.
-- **Every pull request runs the evals it affects**, on `main` and on the branch, so you see whether an answer got
-  better or worse before you merge.
-- **On merge, the pages are published** to [DataHub](https://datahub.com), the open source context platform, where
-  agents and people find them.
+<p align="center">
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/8d0a499d5557c27eff578b5ee47f46b13c1dcf90/docs/images/before-after.png" alt="The same question asked twice. Without ctx, the agent guesses the columns and counts test accounts. With ctx, it follows the team's guide, using churned_at and ignoring test accounts." />
+</p>
 
-```console
-$ ctx new guide churn-by-segment --domain revenue --covers table:db.s.accounts
-created domains/revenue/guides/churn-by-segment.md
-$ $EDITOR domains/revenue/guides/churn-by-segment.md
-$ ctx check           # offline, under a second
-✓ 1 page, 0 evals: 0 errors, 0 warnings
-$ ctx test            # did this change make any answer worse?
-$ ctx deploy          # publish to DataHub (CI does this on merge)
-```
+<p align="center"><i>An example: the same question, before and after the team writes down how it counts churn.</i></p>
 
-**What you need:** ctx works offline in any git repo. Publishing needs a DataHub, open source or DataHub Cloud.
-Running evals needs an eval harness, a plugin that puts each question to your agent: DataHub Cloud provides one, or
-[write your own](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md). [Details below](#what-needs-datahub).
+## What you get
 
-## Install
+- **Plain files in git:** guides, table notes, gotchas, decisions, runbooks and metric definitions, in
+  [open formats](#open-standards).
+- **Checks on every edit:** offline, in under a second.
+- **Tests for your context:** evals are questions with a known answer. Every pull request runs the ones it affects, on
+  `main` and on the branch, so you see whether an answer got better or worse before you merge.
+- **Publishing on merge:** pages go to [DataHub](https://datahub.com), the open source context platform, where agents
+  and people find them.
+- **Ready for coding agents:** every repo comes with [skills and instructions](#use-it-with-your-coding-agent) for them.
 
-Python 3.11 or later.
+## Quick start
+
+You need Python 3.11 or later. You don't need DataHub.
+
+**1. Install ctx**
 
 ```bash
 uv tool install datahub-context      # or: pipx install datahub-context, pip install datahub-context
 ctx --version
 ```
 
-That is enough to write, check and test pages. To publish to DataHub from your machine, install the `deploy` extra (the
-CI workflows install it for you):
-
-```bash
-uv tool install 'datahub-context[deploy]'      # or: pipx install --force 'datahub-context[deploy]'
-```
-
-Other extras: `[rdf]` to check ontologies, `[evals]` to import evals.
-
-For a step-by-step walkthrough, from install to a page published in DataHub, follow the quickstart for
-[open-source DataHub](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart) or
-[DataHub Cloud](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart-cloud). To try
-ctx without DataHub, read on.
-
-## Try it in five minutes
-
-No DataHub needed.
+**2. Create a repo and your first page**
 
 ```bash
 ctx init acme-context --domain revenue      # a new repo, committed; or `ctx init . --embedded` in a data repo
@@ -94,8 +66,10 @@ cd acme-context
 ctx new guide churn-by-segment --domain revenue --covers table:db.s.accounts
 ```
 
-`ctx new` wrote a page with frontmatter and placeholder sections. A page is markdown with YAML frontmatter. Replace
-the placeholders with what an agent should know:
+**3. Write what an agent should know**
+
+Open `domains/revenue/guides/churn-by-segment.md` and replace the placeholders. A page is markdown with YAML
+frontmatter:
 
 ```markdown
 ---
@@ -113,33 +87,71 @@ covers:
 Churn is counted per account, monthly. Use `db.s.accounts.churned_at`; ignore test accounts (`is_test = true`).
 ```
 
-Check it, then add an eval that proves the guide works:
+**4. Check it**
+
+```console
+$ ctx check
+✓ 1 page, 0 evals: 0 errors, 0 warnings
+```
+
+**5. Add an eval that proves the guide works**
 
 ```bash
-ctx check                                   # after every edit
 ctx new eval monthly-churn --domain revenue --covers guide:churn-by-segment \
   --question "What was churn last month?"
 ```
 
-Open `domains/revenue/evals/monthly-churn.yaml` and replace the placeholder `reference_query` with the SQL that
-answers the question. Then:
+In `domains/revenue/evals/monthly-churn.yaml`, replace the placeholder `reference_query` with the SQL that answers the
+question. Then:
 
 ```bash
-ctx test --dry-run                          # which evals this change would run, and why
-ctx test                                    # the static tests, then the evals
-ctx status                                  # where things stand, and what to run next
+ctx test --dry-run      # which evals this change would run, and why
+ctx test                # the static tests, then the evals
+ctx status              # where things stand, and what to run next
 ```
 
-Without an eval harness, `ctx test` runs its static tests and says so:
-`evals: not run: you need a compatible ctx eval harness; DataHub Cloud provides one`.
+> **Running evals needs an eval harness**, a plugin that puts each question to your agent. DataHub Cloud provides one, or
+> [write your own](https://github.com/datahub-project/ctx/blob/main/docs/plugins.md). Without one, `ctx test` runs its static tests
+> and says `evals: not run: you need a compatible ctx eval harness; DataHub Cloud provides one`.
 
-## From git to DataHub
+**Next:** go from install to a published page with the quickstart for
+[open-source DataHub](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart) or
+[DataHub Cloud](https://docs.datahub.com/docs/features/feature-guides/context/context-as-code-quickstart-cloud).
+
+## Publish to DataHub
 
 <p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/how-ctx-works.png" alt="In your git repo, a change is written, checked, tested and reviewed. On merge it is published to DataHub as a Context Document, where your agents find it over MCP." />
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/8d0a499d5557c27eff578b5ee47f46b13c1dcf90/docs/images/how-ctx-works.png" alt="In your git repo, a change is written, checked, tested and reviewed. On merge it is published to DataHub as a Context Document, where your agents find it over MCP." />
 </p>
 
-The workflows `ctx init` writes run these steps for you:
+**1. Install the `deploy` extra**
+
+```bash
+uv tool install 'datahub-context[deploy]'      # or: pipx install --force 'datahub-context[deploy]'
+```
+
+**2. Point ctx at your DataHub**, the way the `datahub` CLI does: set `DATAHUB_GMS_URL` and `DATAHUB_GMS_TOKEN`, or use
+`datahub init` or a profile if you have the [DataHub CLI](https://docs.datahub.com/docs/cli).
+
+**3. Commit, preview and publish**
+
+```bash
+git add . && git commit -m "Add churn guide"      # ctx publishes what's committed
+ctx doctor                                        # can this token publish the repo? Writes nothing.
+ctx deploy --dry-run                              # what would be published
+ctx deploy                                        # publish it
+```
+
+**4. Publish on every merge**
+
+Push the repo to GitHub, then store the secrets and require the checks on `main`:
+
+```bash
+ctx init . --github acme/context --set-secrets --protect
+```
+
+Merges only preview at first. When the preview looks right, set `deploy: merge` in `ctx.yaml`. From then on, the
+workflows `ctx init` wrote run these steps for you:
 
 | When | Workflow | What happens |
 |---|---|---|
@@ -147,25 +159,22 @@ The workflows `ctx init` writes run these steps for you:
 | Every merge to `main` | `ctx-deploy` | Publishes the pages to DataHub. A new repo starts in dry-run mode: each run lists what it would publish, and nothing is published until you set `deploy: merge` in `ctx.yaml`. |
 | Hourly | `ctx-drift` | Opens an issue when DataHub differs from the repo, and when a newer ctx would update the repo's tooling. |
 
-To connect a repo to DataHub, [install the `deploy` extra](#install), then point ctx at DataHub the way the `datahub`
-CLI does (`datahub init`, a profile, or `DATAHUB_GMS_URL` and `DATAHUB_GMS_TOKEN`), then:
+**What agents and people see:** each page becomes a
+[Context Document](https://docs.datahub.com/docs/features/feature-guides/context/context-documents) in DataHub, published with
+DataHub's own GitHub documents source. Agents connected [over MCP](https://docs.datahub.com/docs/features/feature-guides/mcp) can
+read it. Each document carries:
 
-```bash
-ctx doctor                                  # can this token publish the repo? Writes nothing.
-ctx deploy --dry-run                        # what would be published
-ctx init . --github acme/context --set-secrets --protect   # repo secrets, and the checks required on main
-```
+- its owners, from `CODEOWNERS`
+- its tags, glossary terms and domain
+- links to the tables it covers, once `ctx.yaml` names their platform
 
-Each page becomes a [Context Document](https://docs.datahub.com/docs/features/feature-guides/context/context-documents) in DataHub, published with DataHub's own
-GitHub documents source. Agents connected [over MCP](https://docs.datahub.com/docs/features/feature-guides/mcp) can then read it. It carries its owners
-(from `CODEOWNERS`), tags, glossary terms and domain, and links to the tables it covers once `ctx.yaml` names their
-platform. Already have pages in DataHub, or a folder of markdown? `ctx import` brings them in, and `ctx reconcile`
-finds DataHub documents that duplicate your pages.
+**Already have context?** `ctx import` brings in pages from DataHub or a folder of markdown, and `ctx reconcile` finds
+DataHub documents that duplicate your pages.
 
 ## Use it with your coding agent
 
-You don't have to write every page by hand. `ctx init` also writes `AGENTS.md`, `CLAUDE.md` and Claude Code skills, so
-a coding agent working in the repo follows the same steps you do:
+`ctx init` also writes `AGENTS.md`, `CLAUDE.md` and Claude Code skills, so a coding agent working in the repo follows the
+same steps you do:
 
 | Skill | What the agent does with it |
 |---|---|
@@ -173,11 +182,10 @@ a coding agent working in the repo follows the same steps you do:
 | `ctx-import` | Brings in context you already have, such as markdown docs, a wiki export or a semantic layer |
 | `ctx-connect` | Links the repo to DataHub, finds duplicate pages and publishes |
 
-Its changes go through the same checks, evals and pull request review as anyone else's.
-
 ## What needs DataHub
 
-No DataHub yet? [Run the open source version](https://github.com/datahub-project/datahub#quick-start) on your laptop.
+ctx works offline in any git repo. Publishing needs a DataHub, open source or DataHub Cloud. No DataHub yet?
+[Run the open source version](https://github.com/datahub-project/datahub#quick-start) on your laptop.
 
 | | Needs |
 |---|---|
@@ -188,8 +196,7 @@ No DataHub yet? [Run the open source version](https://github.com/datahub-project
 
 ## Watch the launch
 
-ctx is in public beta. The first release, 0.1.0, came out on December 10, 2026, the day we introduced it at the DataHub
-Town Hall:
+ctx is in public beta. We introduced it at the DataHub Town Hall on December 10, 2026, the day 0.1.0 came out.
 
 | Start at | What you'll see |
 |---|---|
@@ -199,7 +206,28 @@ Town Hall:
 | [20:58](https://youtu.be/KY5n2zPDJ8w?t=1258) | How it works in detail |
 | [25:17](https://youtu.be/KY5n2zPDJ8w?t=1517) | Getting started |
 
-## What's in a context repo
+## Open standards
+
+The files follow open standards, so any tool can read them. ctx is a tool that works with these standards, not a
+standard of its own: it checks each file against its standard, and adds only what it needs to use them together in
+one repo, such as where files go, ids and owners.
+
+| Standard | For | Where |
+|---|---|---|
+| [OKF](https://github.com/open-knowledge-format/open-knowledge-format) (Open Knowledge Format) 0.2 | Every page: markdown with YAML frontmatter | Everywhere |
+| [Apache Ossie](https://ossie.apache.org/) 0.3.0.dev0 (incubating) | Metrics and semantic models | `semantic/` |
+| RDF 1.1 (Turtle) | Ontologies: shared classes and relations | `ontology/` |
+| [ODCS](https://bitol-io.github.io/open-data-contract-standard/) v3 (Open Data Contract Standard) | Data contracts | `contracts/` |
+| [Agent Skills](https://agentskills.io/specification) | Procedures an agent carries out, as `SKILL.md` bundles | `skills/` |
+
+Every repo uses OKF, and any repo can hold skills. Turn on the others when you need them, for example `ctx standards
+add ossie`, which adds its folders at the root and in each domain; `ctx standards list` shows what each is for.
+`ctx.yaml` pins each version.
+
+## Reference
+
+<details>
+<summary><b>What's in a context repo</b></summary>
 
 ```text
 acme-context/
@@ -225,25 +253,7 @@ acme-context/
 Besides guides and table pages, a repo holds decisions, runbooks, routing and policy pages, metrics and semantic
 models, and agent skills. `ctx new --help` lists every kind.
 
-## Open standards
-
-The files follow open standards, so any tool can read them. ctx is a tool that works with these standards, not a
-standard of its own: it checks each file against its standard, and adds only what it needs to use them together in
-one repo, such as where files go, ids and owners.
-
-| Standard | For | Where |
-|---|---|---|
-| [OKF](https://github.com/open-knowledge-format/open-knowledge-format) (Open Knowledge Format) 0.2 | Every page: markdown with YAML frontmatter | Everywhere |
-| [Apache Ossie](https://ossie.apache.org/) 0.3.0.dev0 (incubating) | Metrics and semantic models | `semantic/` |
-| RDF 1.1 (Turtle) | Ontologies: shared classes and relations | `ontology/` |
-| [ODCS](https://bitol-io.github.io/open-data-contract-standard/) v3 (Open Data Contract Standard) | Data contracts | `contracts/` |
-| [Agent Skills](https://agentskills.io/specification) | Procedures an agent carries out, as `SKILL.md` bundles | `skills/` |
-
-Every repo uses OKF, and any repo can hold skills. Turn on the others when you need them, for example `ctx standards
-add ossie`, which adds its folders at the root and in each domain; `ctx standards list` shows what each is for.
-`ctx.yaml` pins each version.
-
-## Commands
+</details>
 
 <details>
 <summary><b>All commands</b></summary>
@@ -265,15 +275,24 @@ add ossie`, which adds its folders at the root and in each domain; `ctx standard
 | `ctx upgrade` | Update the repo's settings, workflows and agent files to what this version of ctx expects |
 | `ctx plugins` | The installed plugins: eval harnesses, judges, checks, reporters, deploy hooks, importers |
 
-</details>
-
 Every command has `--help`. Which rules run is the repo's choice, set in `ctx.yaml` the way a linter's config is;
 `ctx explain rules` lists them.
 
-## For agents and tools
+</details>
 
 <details>
-<summary><b>JSON output, exit codes and the spec</b></summary>
+<summary><b>Optional extras</b></summary>
+
+| Extra | For |
+|---|---|
+| `datahub-context[deploy]` | Publishing to DataHub (the CI workflows install it) |
+| `datahub-context[rdf]` | Checking ontologies |
+| `datahub-context[evals]` | Importing evals |
+
+</details>
+
+<details>
+<summary><b>For agents and tools: JSON output, exit codes and the spec</b></summary>
 
 Most commands take `--json` and print one `ctx/v1` object with `ok`, the results, `next` (the commands to run
 next, in order) and `todo` (work that is not a command, such as a file to edit). A finding carries a rule id, a
@@ -299,7 +318,7 @@ derived from it. Turn it off with `CTX_TELEMETRY_ENABLED=false`, `DATAHUB_TELEME
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/datahub-project/ctx/blob/main/CONTRIBUTING.md): the tests need every extra (`uv run --all-extras pytest`).
 Questions or ideas? Ask in [DataHub Slack](https://datahub.com/slack) or [open an issue](https://github.com/datahub-project/ctx/issues).
+See [CONTRIBUTING.md](https://github.com/datahub-project/ctx/blob/main/CONTRIBUTING.md): the tests need every extra (`uv run --all-extras pytest`).
 
 Apache 2.0. See [LICENSE](https://github.com/datahub-project/ctx/blob/main/LICENSE) and [NOTICE](https://github.com/datahub-project/ctx/blob/main/NOTICE).
