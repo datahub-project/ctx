@@ -46,18 +46,11 @@ unreviewed and untested.
   and people find them.
 - **Ready for coding agents:** every repo comes with [skills and instructions](#use-it-with-your-coding-agent) for them.
 
-<table>
-  <tr>
-    <td>
-      <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><img width="260" src="https://i.ytimg.com/vi/KY5n2zPDJ8w/maxresdefault.jpg" alt="DataHub Town Hall, December 10, 2026: Context, in the open" /></a>
-    </td>
-    <td>
-      <b>New to ctx? Watch the launch</b><br /><br />
-      See the problem it solves, a walkthrough, and what it's like to use from a team using it.<br /><br />
-      <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><b>▶ Watch on YouTube</b></a>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><img width="800" src="https://raw.githubusercontent.com/datahub-project/ctx/ced6ee1a0b99ed0f3ac0508cdde68c5f7ad5fd67/docs/images/watch-launch.png" alt="See how ctx works: watch the launch at the DataHub Town Hall on YouTube" /></a>
+</p>
+
+<p align="center"><i>From the launch in December 2026: the problem, a walkthrough, and what it's like for a team using it.</i></p>
 
 ## Quick start
 
