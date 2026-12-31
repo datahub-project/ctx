@@ -1372,6 +1372,7 @@ New fields may be added within `ctx/v1`; existing fields keep their meaning.
 | 2 | Usage error, including several eval harnesses installed and none chosen (§8.4). |
 | 3 | Environment: no credentials, an eval harness or judge that cannot run or is not installed (§8.4), no identity map, not a context repo. |
 | 4 | Inconclusive: a blocking eval gave no result or mixed results (a candidate's never decides), or the evals stopped before it compared anything (the harness failed: no model, DataHub down), or every eval errored (§8.1). Never read it as a pass, or as a regression. |
+| 141 | Output closed early: whatever read ctx's output stopped reading it (`ctx check --verbose \| head`). ctx stops quietly, with the status a shell shows for a program killed by SIGPIPE (128 + 13). The command may not have finished, so never read it as a pass. An output short enough to be written in full before the reader stops ends as usual, with the command's own code. Telemetry counts 141 as `interrupted`, not a crash (§12). |
 
 ### 7.6 Rules
 
@@ -2612,6 +2613,8 @@ without waiting for a report. `ctx explain telemetry` is the user's account of i
 (`datahub telemetry disable`, `~/.datahub/telemetry-config.json`) is off. That file is not read in the workflows
 `ctx init` writes, where the datahub package turns it off by itself; use the variables there. The first run on a machine (in CI, each
 job) prints a one-line notice to stderr, never to stdout, so `--json` output is unchanged.
+When stderr's reader has already exited by the time the notice is printed, that run sends and records nothing, so
+a later run prints the notice before anything is sent.
 
 **Never changes a command.** Events are built and sent once, after the command, off the main thread; the command
 waits at most 1.5 seconds for them, and what has not gone by then is dropped. A sink that fails, hangs or is missing
