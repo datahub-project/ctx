@@ -70,7 +70,7 @@ contracts/                     data contracts, when the repo uses ODCS (§4.6)
 runbooks/<slug>.md             procedures people follow
 skills/<name>/SKILL.md         procedures agents carry out, company-wide: Agent Skills bundles (§11)
 .github/workflows/ctx-check.yml  runs `ctx check` on every PR (check name `ctx-check`)
-.github/workflows/ctx-test.yml   runs `ctx test` on every PR that touches context (check name `ctx-test`)
+.github/workflows/ctx-test.yml   runs `ctx test` on every PR that touches context, and passes on the rest (check name `ctx-test`)
 .github/workflows/ctx-deploy.yml runs `ctx deploy` on every merge to main (§7.7); `ctx upgrade` refreshes it only where present
 .github/workflows/ctx-drift.yml  runs `ctx deploy --check` hourly and tracks the result in one issue, and the repo's tooling in another (§7.7); with ctx-deploy.yml
 .pre-commit-config.yaml        runs `ctx check --changed -q`
@@ -86,8 +86,8 @@ A `README.md` with no frontmatter is OKF001: add `type: Readme` (`--fix` does no
 
 **Embedded.** The `.github/`, `.claude/`, `CLAUDE.md` and `.pre-commit-config.yaml` files above live at the git
 root, and CODEOWNERS is `.github/CODEOWNERS` with paths under `/context/`. Every ctx command in the workflows runs
-with `--root context`; `ctx-test.yml` and `ctx-deploy.yml` run only when `context/**` (or the workflow itself)
-changes, and `ctx-check.yml` runs on every PR, since a change to the data repo can break a page's references.
+with `--root context`; `ctx-test.yml` tests, and `ctx-deploy.yml` runs, only when `context/**` (or the workflow
+itself) changes, and `ctx-check.yml` runs on every PR, since a change to the data repo can break a page's references.
 `ctx init` never replaces a file the data repo already has: an existing `CLAUDE.md`, `.pre-commit-config.yaml`
 or CODEOWNERS (GitHub reads the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`) is left alone,
 and init prints, as `todo:` lines, what to add to it.

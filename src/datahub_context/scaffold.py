@@ -537,7 +537,7 @@ _ROOT = ("ctx check --repo .", "ctx check --repo . --root context")
 EMBEDDED_EDITS: dict[str, tuple[tuple[str, str], ...]] = {
     "ctx-check.yml": (_ROOT,),
     "ctx-test.yml": (
-        ('      - "**"\n      - "!.github/**"\n', '      - "context/**"\n'),
+        ("f !~ /^\\.github\\//", "f ~ /^context\\//"),
         (
             '--out "$RUNNER_TEMP/gate"',
             '--out "$RUNNER_TEMP/gate" \\\n            --root context',
