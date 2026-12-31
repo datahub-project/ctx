@@ -6,13 +6,16 @@ without a moment where branch protection waits for a check that never reports.""
 from __future__ import annotations
 
 import json
+from itertools import combinations
 from pathlib import Path
 
 import pytest
 import yaml
 
 from datahub_context import integrations as gh
+from datahub_context import standard, status
 from datahub_context.migrate import _tooling
+from datahub_context.scaffold import InitOptions, build, parse_domain
 
 OLD_CHECK = "name: ctx check\non:\n  pull_request:\njobs:\n  ctx-test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ctx check\n"
 OLD_GATE = "name: ctx answer check\non:\n  pull_request:\njobs:\n  eval-gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ctx test\n"
@@ -244,3 +247,78 @@ def test_a_dry_run_creates_no_label(github):
     fake = github(contexts=["ctx-test"], labels=())
     out = gh.migrate_github("example-org/context", dry_run=True)
     assert fake.created == [] and sum("created" in a for a in out["actions"]) == 2
+
+
+# Every workflow any ctx has written into a repo. Add a new one here, and never take one out: when ctx stops writing
+# a workflow, repos still have the file, and GitHub keeps running it until `ctx upgrade` removes it.
+WORKFLOWS_EVER_WRITTEN = {
+    "ctx-check.yml",
+    "ctx-deploy.yml",
+    "ctx-drift.yml",
+    "ctx-test-labels.yml",
+    "ctx-test.yml",
+    "eval-gate.yml",
+}
+
+
+def _workflows_written(root: str) -> set[str]:
+    """Every workflow this ctx writes, with and without domains, for every choice of standards."""
+    names = [m.name for m in standard.choosable()]
+    choices = [c for n in range(len(names) + 1) for c in combinations(names, n)]
+    return {
+        Path(p).name
+        for domains in ([], [parse_domain("finance:Finance")])
+        for standards in choices
+        for p in build(
+            InitOptions("Acme", domains, embedded=bool(root), standards=standards)
+        )
+        if p.startswith(".github/workflows/")
+    }
+
+
+@pytest.mark.parametrize("root", ["", "context"])
+def test_upgrade_refreshes_or_removes_every_workflow_ctx_ever_wrote(tmp_path, root):
+    written = _workflows_written(root)
+    assert written <= WORKFLOWS_EVER_WRITTEN, "add it to WORKFLOWS_EVER_WRITTEN"
+    wf = tmp_path / ".github/workflows"
+    wf.mkdir(parents=True)
+    old = "name: from an earlier ctx\non:\n  pull_request:\njobs: {}\n"
+    for name in WORKFLOWS_EVER_WRITTEN:
+        (wf / name).write_text(old)
+    # The team's own workflow is never touched, whatever it is called.
+    (wf / "ctx-by-the-team.yml").write_text(old)
+
+    # `ctx status` names each one first, so a repo that has not upgraded hears of it.
+    stale = " ".join(status._tooling(tmp_path, root))
+    assert [
+        n for n in sorted(WORKFLOWS_EVER_WRITTEN) if f"workflows/{n}" not in stale
+    ] == []
+    changed = _tooling(tmp_path, root)
+    for name in sorted(WORKFLOWS_EVER_WRITTEN):
+        path = f".github/workflows/{name}"
+        if name in written:
+            assert path in changed and (wf / name).read_text() != old, name
+        else:
+            assert f"{path} (removed)" in changed and not (wf / name).exists(), (
+                f"ctx no longer writes {name}: `ctx upgrade` has to remove it, and say so"
+            )
+    assert (wf / "ctx-by-the-team.yml").read_text() == old
+    left = [s for s in status._tooling(tmp_path, root) if "workflows/" in s]
+    assert left == [] and _tooling(tmp_path, root) == []
+
+
+@pytest.mark.parametrize("root", ["", "context"])
+def test_upgrade_removes_a_retired_workflow_that_is_the_only_one_in_the_repo(
+    tmp_path, root
+):
+    """Not every repo has every workflow (one that only checks has no ctx-deploy.yml), so removing one must not
+    depend on another."""
+    for name in sorted(WORKFLOWS_EVER_WRITTEN - _workflows_written(root)):
+        repo = tmp_path / name
+        wf = repo / ".github/workflows"
+        wf.mkdir(parents=True)
+        (wf / name).write_text("name: from an earlier ctx\non: push\njobs: {}\n")
+        path = f".github/workflows/{name}"
+        assert [s for s in status._tooling(repo, root) if path in s], name
+        assert f"{path} (removed)" in _tooling(repo, root)
+        assert not (wf / name).exists()
