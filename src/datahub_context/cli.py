@@ -9,6 +9,8 @@ import functools
 import json
 import os
 import re
+import select
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable, Sequence
@@ -62,6 +64,67 @@ SECTIONS = (
     ("Maintain", ("upgrade", "standards")),
 )
 PAGE_TYPES = tuple(TYPE_KIND)
+# Whatever read ctx's output stopped reading it (`ctx check --verbose | head`): 128 + 13, the status a shell shows
+# for a program killed by SIGPIPE (SPEC.md §7.5). Not 1, which means findings.
+EXIT_OUTPUT_CLOSED = 141
+
+
+def _closed_outputs() -> set[str]:
+    """Which of stdout and stderr lost their reader (`| head` exited), so writing there fails; none when some other
+    pipe broke. Without poll() (Windows), a pipe or socket on stdout is taken to be closed, and stderr with it when
+    both are the same pipe."""
+    fds: dict[str, int] = {}
+    for name in ("stdout", "stderr"):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            fds[name] = getattr(sys, name).fileno()
+    if hasattr(select, "poll"):
+        gone: set[str] = set()
+        for name, fd in fds.items():
+            with contextlib.suppress(OSError):
+                p = select.poll()
+                p.register(fd, select.POLLOUT)
+                # A pipe with no reader: POLLERR on Linux, POLLHUP on macOS; a socket whose peer closed: POLLHUP.
+                if any(e & (select.POLLERR | select.POLLHUP) for _, e in p.poll(0)):
+                    gone.add(name)
+        return gone
+    try:
+        out = os.fstat(fds["stdout"])
+        err = os.fstat(fds["stderr"]) if "stderr" in fds else None
+    except (OSError, KeyError):
+        return set()
+    if not (stat.S_ISFIFO(out.st_mode) or stat.S_ISSOCK(out.st_mode)):
+        return set()
+    # On Windows a handle that is not a file has inode 0: two of them are never taken to be the same pipe.
+    same = err is not None and out.st_ino != 0 and os.path.samestat(out, err)
+    return {"stdout", "stderr"} if same else {"stdout"}
+
+
+def _drop_output(gone: Collection[str]) -> None:
+    """Point the streams whose reader has gone at the null device, so what is still buffered for them is dropped.
+    Python flushes stdout and stderr at exit; a flush into a closed pipe would fail again, print an error and exit
+    120 (docs.python.org/3/library/signal.html#note-on-sigpipe)."""
+    with contextlib.suppress(OSError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            for name in gone:
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    os.dup2(devnull, getattr(sys, name).fileno())
+        finally:
+            os.close(devnull)
+
+
+def _reader_gone(e: BaseException) -> bool:
+    """Whether `e` is ctx writing to an output whose reader went away (`| head`), not a failure of what it ran."""
+    return isinstance(e, BrokenPipeError) and bool(_closed_outputs())
+
+
+def _output_closed(gone: set[str]) -> NoReturn:
+    """Ends ctx quietly once a reader stopped reading: the closed streams go to the null device, and the first-run
+    telemetry notice waits for a run whose stderr is read."""
+    _drop_output(gone)
+    if "stderr" in gone:
+        telemetry.stderr_gone()
+    raise click.exceptions.Exit(EXIT_OUTPUT_CLOSED)
 
 
 class _Command(click.Command):
@@ -102,6 +165,21 @@ class _Sections(_Group):
                     [(n, c.get_short_help_str(70)) for n, c in cmds.items()]
                 )
 
+    def make_context(
+        self,
+        info_name: str | None,
+        args: list[str],
+        parent: click.Context | None = None,
+        **extra: Any,
+    ) -> click.Context:
+        """`ctx --help` and `ctx --version` print before invoke(); a reader that stops early ends them the same way."""
+        try:
+            return super().make_context(info_name, args, parent, **extra)
+        except BrokenPipeError:
+            if not (gone := _closed_outputs()):
+                raise
+            _output_closed(gone)
+
     def invoke(self, ctx: click.Context) -> Any:
         """Runs the command, then sends its telemetry (ctx explain telemetry), which never changes the result."""
         telemetry.start()
@@ -121,6 +199,15 @@ class _Sections(_Group):
         except (click.Abort, KeyboardInterrupt):
             code, interrupted = 1, True
             raise
+        except BrokenPipeError as e:
+            # stdout and stderr still have their readers, so some other pipe broke: a failure like any other.
+            if not (gone := _closed_outputs()):
+                code = 1
+                telemetry.crashed(e)
+                raise
+            # The reader stopped reading, its choice: the command stops quietly, interrupted rather than crashed.
+            code, interrupted = EXIT_OUTPUT_CLOSED, True
+            _output_closed(gone)
         except BaseException as e:
             code = 1
             telemetry.crashed(e)
@@ -644,11 +731,10 @@ def init(
     if dry_run:
         if github_repo and set_secrets and creds:
             try:
-                evals_lines(
-                    gh.configure_answer_check(github_repo, *creds, dry_run=True)
-                )
+                planned = gh.configure_answer_check(github_repo, *creds, dry_run=True)
             except Exception as e:  # noqa: BLE001 - reading the tenant's index failed: an environment error
                 fail(f"DataHub package index: {str(e)[:400]}", output.EXIT_ENV)
+            evals_lines(planned)
         argv = _init_argv(
             path=target,
             project=project,
@@ -775,6 +861,8 @@ def init(
             say("Secrets set.")
             evals_lines(gh.configure_answer_check(github_repo, *creds))
         except (RuntimeError, OSError) as e:
+            if _reader_gone(e):
+                raise  # the reader of ctx's output stopped reading: not GitHub's error
             todo(
                 "review",
                 f"the repo is on GitHub ({env['github']}); fix gh (it needs repo admin), then "
@@ -6763,6 +6851,8 @@ def deploy(**kwargs: Any) -> None:
             raise SystemExit(output.EXIT_FINDINGS) from None
         raise
     except Exception as e:  # noqa: BLE001 - exit 1 means "DataHub differs"; a check that broke must not say so
+        if _reader_gone(e):
+            raise  # the reader of ctx's output stopped reading: the check did not break
         click.echo(f"✗ could not check: {type(e).__name__}: {str(e)[:300]}", err=True)
         raise SystemExit(output.EXIT_ENV) from None
     if broken:

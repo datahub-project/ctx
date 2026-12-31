@@ -5,6 +5,8 @@ What ctx sends about its own runs, why, and how to turn it off.
 ctx sends anonymous counts of how it is used and how it fails, so its maintainers see what breaks and fix it
 without waiting for someone to report it. It is on by default, in CI too, and prints a one-line notice the first
 time it runs on a machine (in CI, each job).
+If nothing is reading stderr any more when the notice is printed, that run sends nothing, and a later run shows the
+notice before it sends anything.
 
 Turn it off with any of:
 - `CTX_TELEMETRY_ENABLED=false`

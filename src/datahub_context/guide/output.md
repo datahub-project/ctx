@@ -48,3 +48,5 @@ Exit codes: 0 ok. 1 findings, a regression, or a conflict (a file exists; a copy
 2 usage error (under --json, a usage error ctx itself finds is an envelope with ok false; one click finds
 while parsing the arguments, such as an unknown option, prints click's usage message and no envelope). 3 environment (no credentials, no identity map, not a context repo). 4 inconclusive: the evals
 could not compare anything. Never read 4 as a pass or as a regression.
+141 output closed early: whatever read it stopped reading (`ctx check --verbose | head`), so the command may not
+have finished. An output short enough to be written in full first ends as usual, with the command's own code.

@@ -371,6 +371,8 @@ class Run:
     # Finding the sinks that are on, started by prepare() while the command runs; `sinks` is None until it is done.
     lookup: threading.Thread | None = None
     sinks: list[TelemetrySink] | None = None
+    # stderr's reader went away (`ctx ... 2>&1 | head`): a notice printed now would not be seen.
+    stderr_gone: bool = False
 
 
 _run: Run | None = None
@@ -407,6 +409,13 @@ def prepare() -> None:
 def _look_up(run: Run) -> None:
     with contextlib.suppress(Exception):
         run.sinks = _sinks()
+
+
+def stderr_gone() -> None:
+    """stderr's reader went away. On a machine that has not shown the notice yet, the command sends nothing and
+    records nothing, so the next run shows the notice before anything is sent."""
+    if _run is not None:
+        _run.stderr_gone = True
 
 
 def note(**props: Any) -> None:  # noqa: ANN401 - counts and short codes only, never names or text
@@ -478,7 +487,19 @@ def finish(
         if first:
             state["machine_id"] = uuid.uuid4().hex
         if not state.get("notice_shown"):
-            click.echo(click.style(NOTICE, dim=True), err=True)
+            if run.stderr_gone:
+                return []
+            try:
+                click.echo(click.style(NOTICE, dim=True), err=True)
+            except BrokenPipeError:
+                # stderr's reader left first (`ctx explain 2>&1 | head -5`): stderr goes to the null device, so
+                # Python's flush at exit does not fail again (exit 120), and nothing is sent until a run shows it.
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    fd = sys.stderr.fileno()
+                    devnull = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(devnull, fd)
+                    os.close(devnull)
+                return []
             state["notice_shown"] = True
         _save_state(state)
         sent: list[dict[str, Any]] = []
