@@ -30,7 +30,7 @@ jobs:
       && github.event.pull_request.state == 'open'
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # The waits below add up to 18 minutes at worst, and then the job still has to say what to do.
+    # The wait for the run to end stops after 15 minutes, and then the job still has to say what to do.
     timeout-minutes: 30
     steps:
       - name: Run ctx test again
@@ -43,6 +43,7 @@ jobs:
             echo "::error title=ctx test::$1 To run it with this PR's labels, close and reopen the PR or push a commit."
             exit 1
           }
+          deadline=$(($(date +%s) + 15 * 60))
           # Tried three times: until the run starts again, the PR keeps the result it had with its old labels.
           get() {
             for _ in 1 2 3; do
@@ -68,7 +69,7 @@ jobs:
           asked=""
           for _ in $(seq 60); do
             now=$(get "$run" --jq "$state") || fail "Could not read the ctx test run."
-            if [ "${now% *}" = completed ]; then break; fi
+            if [ "${now% *}" = completed ] || [ "$(date +%s)" -ge "$deadline" ]; then break; fi
             # Refused when the run has just ended by itself, which is as good.
             if [ -z "$asked" ] && gh api -X POST "$run/cancel" > /dev/null; then asked=yes; fi
             sleep 5
