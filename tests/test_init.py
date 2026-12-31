@@ -198,10 +198,11 @@ def test_only_a_ctx_label_starts_ctx_test_again():
     assert title.startswith("#${{ github.event.pull_request.number }}: ")
 
 
-def _fake_gh(tmp_path: Path, body: str) -> dict[str, str]:
-    """A `gh` that runs `body` (Python: `args` is its command line, `tried(what)` how often it has got there), a
-    `sleep` that returns at once, and the environment of a workflow step that finds both."""
-    head = f"""#!{sys.executable}
+def _fake_gh(tmp_path: Path, body: str, seconds: int = 1) -> dict[str, str]:
+    """A `gh` that runs `body` (Python: `args` is its command line, `tried(what)` how often it has got there), and the
+    environment of a workflow step that finds it. Nothing waits: `sleep` and each `gh` call, which takes `seconds`,
+    only move the clock that `date` reads (see `_elapsed`)."""
+    head = f"""#!{sys.executable} -IS
 import json, sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -210,15 +211,21 @@ def tried(what):
     n = 1 + (int(f.read_text()) if f.exists() else 0)
     f.write_text(str(n))
     return n
+with open({str(tmp_path / "clock")!r}, "a") as f: f.write("{seconds}\\n")
 """
     for name, text in {
         "gh": head + body,
-        "sleep": f"#!/bin/sh\necho $1 >> '{tmp_path}/slept'\n",
+        "sleep": f"#!/bin/sh\necho $1 >> '{tmp_path}/clock'\n",
+        "date": f"""#!/bin/sh
+[ "$*" = +%s ] || exit 1
+awk '{{ s += $1 }} END {{ print 1000000 + s }}' '{tmp_path}/clock'
+""",
     }.items():
         f = tmp_path / "bin" / name
         f.parent.mkdir(exist_ok=True)
         f.write_text(text)
         f.chmod(0o755)
+    (tmp_path / "clock").touch()
     return {
         "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
         "GITHUB_REPOSITORY": "acme/context",
@@ -226,6 +233,10 @@ def tried(what):
         "PR": "7",
         "SHA": "abc",
     }
+
+
+def _elapsed(tmp_path: Path) -> int:
+    return sum(int(s) for s in (tmp_path / "clock").read_text().split())
 
 
 @pytest.mark.parametrize(
@@ -284,6 +295,14 @@ for name in {labels!r}: print(name)
         # Newest first, as GitHub lists them. #70 is another PR with the same commit.
         ({"runs": [(3, "#70: x"), (2, "#7: x"), (1, "#7: x")]}, ["rerun"], None),
         ({"ends_after": 3}, ["cancel", "rerun"], None),
+        # A run can take minutes to stop, and GitHub seconds to answer: 14 minutes in all.
+        ({"ends_after": 55, "seconds": 10}, ["cancel", "rerun"], None),
+        # GitHub refuses to start a run again that is still going, whatever failed before.
+        (
+            {"ends_after": 99, "broken": {"run": 2}},
+            ["cancel"] + ["rerun"] * 3,
+            "did not start",
+        ),
         # It ended by itself, so GitHub refuses to cancel it.
         ({"ends_after": 1, "refuses": {"cancel": 9}}, ["cancel", "rerun"], None),
         (
@@ -317,17 +336,23 @@ def test_a_ctx_label_starts_the_prs_newest_run_again(tmp_path: Path, case, does,
         "refuses": {},  # how many of these calls GitHub refuses
         "started": False,  # whether a refused rerun started all the same
         "broken": {},  # how many of these questions fail
+        "seconds": 1,  # how long each answer takes
     } | case
     log = tmp_path / "log"
     env = _fake_gh(
         tmp_path,
         f"""
 case, log = {case!r}, Path({str(log)!r})
+def going(asked):
+    return asked - case["broken"].get("run", 0) <= case["ends_after"]
 repo = "repos/acme/context"
 if args[:3] == ["api", "-X", "POST"]:
     verb = args[3].removeprefix(repo + "/actions/runs/2/")
     with log.open("a") as f: f.write(verb + "\\n")
-    sys.exit("HTTP 403" if tried(verb) <= case["refuses"].get(verb, 0) else 0)
+    asked = Path({str(tmp_path / "tried-run")!r})
+    busy = verb == "rerun" and asked.exists() and going(int(asked.read_text()))
+    refused = tried(verb) <= case["refuses"].get(verb, 0) or busy
+    sys.exit("HTTP 403" if refused else 0)
 path, flag, jq = args[1:]
 assert flag == "--jq", args
 def ask(what):
@@ -346,10 +371,12 @@ elif path == repo + "/pulls/7":
     print(case["pr"])
 else:
     assert (path, jq) == (repo + "/actions/runs/2", '.status + " " + (.run_attempt | tostring)'), args
-    going = ask("run") <= case["ends_after"]
+    ask("run")
+    busy = going(int(Path({str(tmp_path / "tried-run")!r}).read_text()))
     again = case["started"] and log.exists() and "rerun" in log.read_text()
-    print("in_progress 1" if going else "queued 2" if again else "completed 1")
+    print("in_progress 1" if busy else "queued 2" if again else "completed 1")
 """,
+        case["seconds"],
     )
     run = subprocess.run(
         ["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True
@@ -361,21 +388,31 @@ else:
         assert says in run.stdout and "close and reopen the PR" in run.stdout
 
 
-def test_the_labels_job_has_time_to_say_what_to_do(tmp_path: Path):
+NEVER = 10**6
+
+
+@pytest.mark.parametrize(
+    "seconds, listed",  # how long GitHub takes to answer, and the try on which it lists the run
+    [(0, 6), (5, 6), (30, 6), (30, NEVER)],
+)
+def test_the_labels_job_has_time_to_say_what_to_do(
+    tmp_path: Path, seconds: int, listed: int
+):
     """At worst GitHub cancels nothing, starts nothing, and answers each question on the third try."""
     wf = yaml.safe_load(build(_opts())[LABELS_WORKFLOW])
     job = wf["jobs"]["ctx-test-labels"]
     env = _fake_gh(
         tmp_path,
-        """
+        f"""
 if args[1] == "-X" or tried("ask") % 3:
     sys.exit("HTTP 502")
 path = args[1].split("?")[0]
 if path.endswith("/runs"):
-    print(2 if tried("runs") == 6 else "")
+    print(2 if tried("runs") >= {listed} else "")
 else:
     print("open abc" if path.endswith("/pulls/7") else "in_progress 1")
 """,
+        seconds,
     )
     run = subprocess.run(
         ["bash", "-e", "-c", job["steps"][0]["run"]],
@@ -384,8 +421,8 @@ else:
         text=True,
     )
     assert run.returncode == 1 and "close and reopen the PR" in run.stdout, run.stderr
-    waited = sum(int(s) for s in (tmp_path / "slept").read_text().split())
-    assert 15 * 60 < waited < (job["timeout-minutes"] - 10) * 60
+    # The rest of the time is for the runner to start.
+    assert _elapsed(tmp_path) < (job["timeout-minutes"] - 3) * 60
 
 
 THIS_WORKFLOW = ".github/workflows/ctx-test.yml"
