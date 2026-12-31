@@ -30,10 +30,10 @@ What is sent, one event per command, plus `ctx_install` (first run on a machine,
   not sent from CI)
 
 Never sent: repo, org, user or host names; paths, URLs or server addresses; page text, eval questions, answers or
-SQL; error messages. Events are sent without IP geolocation. Sending never fails a command, and a command waits at
-most 1.5 seconds for it; a sink that has to ask something first (DataHub Cloud's asks your tenant) asks while the
-command runs.
+SQL; error messages. Sending never fails a command, and a command waits at most 1.5 seconds for it; a sink that has
+to ask something first (DataHub Cloud's asks your tenant) asks while the command runs.
 
 Where events go is a plugin, `ctx.telemetry_sinks` (ctx explain plugins). ctx's own sends to the DataHub project's
-public endpoint, the one the datahub CLI uses; an installed sink replaces it and may add fields of its own (DataHub
+public endpoint, the one the datahub CLI uses. Its request carries your IP address, as any web request does, and an
+approximate location is derived from it. An installed sink replaces it and may add fields of its own (DataHub
 Cloud's sends only when your tenant's analytics setting allows it, and adds the tenant).

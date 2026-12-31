@@ -116,7 +116,8 @@ class TelemetrySink:
 
 
 class MixpanelSink(TelemetrySink):
-    """ctx's own sink: the datahub CLI's public Mixpanel project, through its endpoint, with no IP geolocation."""
+    """ctx's own sink: the datahub CLI's public Mixpanel project, through its endpoint. The request carries the
+    sender's IP address, like any other, and an approximate location is derived from it (ctx explain telemetry)."""
 
     endpoint: str = ENDPOINT
     token: str = TOKEN
@@ -131,7 +132,7 @@ class MixpanelSink(TelemetrySink):
         ]
         requests.post(
             self.endpoint,
-            data={"data": json.dumps(data), "ip": 0, "verbose": 1},
+            data={"data": json.dumps(data), "verbose": 1},
             timeout=TIMEOUT,
         )
 

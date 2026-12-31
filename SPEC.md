@@ -2639,9 +2639,10 @@ outside CI. `ctx_error` goes when ctx itself failed (an unhandled exception), or
 | `exception`, `frames`, `fingerprint` | `ctx_error`, on a crash | The exception's class when it is the standard library's or `datahub_context`, `datahub`, `click`, `requests`, `urllib3` or `yaml`'s, else `other`; its stack frames in `datahub_context` and `datahub` code only, as `module:function:line`, innermost last, at most 12; a 12-character hash of the class and the innermost five frames without lines, which groups one failure across runs. |
 
 **Never sent:** names of repos, orgs, users or hosts; paths, URLs or server addresses; page text, eval questions,
-answers or SQL; exception messages and local variables; arguments. ctx's own sink sends with IP geolocation off.
+answers or SQL; exception messages and local variables; arguments.
 
 **Sinks.** Where events go is a plugin (§8.4, `ctx.telemetry_sinks`). ctx's own (`datahub`) sends to the DataHub
-project's public endpoint, which the datahub CLI uses. When another sink is installed, it replaces ctx's own,
+project's public endpoint, which the datahub CLI uses. Its request carries the sender's IP address, as any web
+request does, and an approximate location is derived from it. When another sink is installed, it replaces ctx's own,
 and an installed sink whose `enabled()` gives a reason sends nothing. The switches above apply to every sink. An
 installed sink may add fields of its own; it says which in its package's documentation.

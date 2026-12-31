@@ -6,9 +6,11 @@ import json
 import subprocess
 import threading
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import click
 import pytest
+import requests
 import yaml
 from click.testing import CliRunner
 from conftest import git
@@ -301,6 +303,34 @@ def test_sinks_replace_the_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
     for case, want in (("only", [own]), ("both", [other]), ("off", [])):
         monkeypatch.setattr(telemetry.md, "entry_points", lambda group, c=case: eps[c])
         assert telemetry._sinks() == want, case
+
+
+def test_its_own_sink_posts_only_the_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[requests.PreparedRequest] = []
+
+    def post(url: str, **kw: object) -> None:
+        sent.append(
+            requests.Request(
+                "POST", url, params=kw.get("params"), data=kw["data"]
+            ).prepare()
+        )
+
+    monkeypatch.setattr(telemetry.requests, "post", post)
+    telemetry.MixpanelSink().send(
+        [{"event": "ctx_command", "properties": {"command": "check"}}]
+    )
+    (req,) = sent
+    assert req.url == telemetry.ENDPOINT
+    form = parse_qs(req.body)
+    assert form.keys() == {"data", "verbose"}
+    assert json.loads(form["data"][0]) == [
+        {
+            "event": "ctx_command",
+            "properties": {"command": "check", "token": telemetry.TOKEN},
+        }
+    ]
 
 
 def test_init_writes_a_random_repo_id(tmp_path: Path) -> None:

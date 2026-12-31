@@ -214,7 +214,9 @@ exit codes, the rules and the evals. [docs/plugins.md](https://github.com/datahu
 
 ctx sends anonymous usage and failure counts so its maintainers can fix what breaks. It is on by default, in CI too.
 It never sends names, paths, URLs, page text, questions, answers or SQL; it does send a hashed repo id and a random
-machine id. Turn it off with `CTX_TELEMETRY_ENABLED=false`, `DATAHUB_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`.
+machine id. By default, its requests carry your IP address, as any web request does, and an approximate location is
+derived from it. Turn it off with `CTX_TELEMETRY_ENABLED=false`, `DATAHUB_TELEMETRY_ENABLED=false` or
+`DO_NOT_TRACK=1`.
 `ctx explain telemetry` lists exactly what is sent.
 
 ## Development
