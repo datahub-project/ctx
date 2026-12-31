@@ -15,12 +15,8 @@ on:
     # them again. ctx:skip-answer-check, its earlier name, works too. ctx check still runs. The ctx:all-evals
     # label runs every affected eval, past the cap (ctx.yaml test.max_evals, else 6).
     types: [opened, synchronize, reopened, labeled, unlabeled]
-    # Any file can be a page (its frontmatter says so), so every change but CI's own files runs the check;
-    # `ctx test` exits at once when no eval is affected.
-    paths:
-      - "**"
-      - "!.github/**"
-      - ".github/workflows/ctx-test.yml"
+    # No `paths` filter: branch protection can require this check (`ctx init --protect`), and GitHub never reports a
+    # check whose workflow a filter skipped, so the PR could not merge. The job's first step looks at the files.
 
 permissions:
   contents: read
@@ -45,8 +41,36 @@ jobs:
       DATAHUB_GMS_URL: ${{ secrets.DATAHUB_GMS_URL }}
       DATAHUB_GMS_TOKEN: ${{ secrets.DATAHUB_GMS_TOKEN }}
     steps:
+      # The job passes here when the PR changes no context. In a context repo any file outside .github/ can be
+      # context, since its frontmatter can make it a page; in a data repo it is what is under context/. This workflow
+      # counts in both. The check runs when the list can't be read, or GitHub cut it short (it lists 3000 files at
+      # most).
+      - name: Does this PR change context?
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate \
+               --jq '.[] | [.filename, .previous_filename // ""] | @tsv'); then
+            changed=$(printf '%s\n' "$files" | awk -F '\t' '
+              function counts(f) {
+                return f != "" && (f !~ /^\.github\// || f == ".github/workflows/ctx-test.yml")
+              }
+              counts($1) || counts($2) { found = 1 }
+              END { print ((found || NR >= 3000) ? "true" : "false") }')
+          else
+            changed=true
+            echo "::warning title=ctx test::Could not list the files this PR changes, so the check runs."
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          if [ "$changed" = "false" ]; then
+            echo "::notice title=ctx test::Nothing to test: this PR changes no context."
+          fi
+
       - name: Check credentials
         id: creds
+        if: steps.context.outputs.changed != 'false'
         run: |
           if [ -z "$DATAHUB_GMS_URL" ] || [ -z "$DATAHUB_GMS_TOKEN" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"

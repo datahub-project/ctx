@@ -1,9 +1,11 @@
 # Copyright 2026 Acryl Data, Inc.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -100,7 +102,7 @@ def test_embedded_puts_context_under_context_dir_and_points_the_gate_there():
     files = build(_opts(embedded=True))
     assert "context/ctx.yaml" in files and "context/domains/finance/domain.md" in files
     wf = files[".github/workflows/ctx-test.yml"]
-    assert '"context/**"' in wf and "--root context" in wf
+    assert "f ~ /^context\\//" in wf and "--root context" in wf
     assert (
         "ctx check --repo . --root context" in files[".github/workflows/ctx-check.yml"]
     )
@@ -136,16 +138,104 @@ def test_every_ctx_command_in_an_embedded_workflow_runs_at_context():
     standalone = build(_opts())
     for name in EMBEDDED_EDITS:
         assert "--root" not in standalone[f".github/workflows/{name}"]
-    # The evals and the deploy run only when context changes; ctx check runs on every PR (a model change can
-    # break a page's table links).
-    for name in ("ctx-test.yml", "ctx-deploy.yml"):
-        on = yaml.safe_load(workflows[name])[True]
-        event = on.get("pull_request") or on.get("push")
-        assert "context/**" in event["paths"], name
-        assert "**" not in event["paths"], name
-    assert "paths" not in (
-        yaml.safe_load(workflows["ctx-check.yml"])[True]["pull_request"] or {}
+    # The deploy runs only when context changes; ctx check runs on every PR (a model change can break a page's table
+    # links), and so does ctx test, whose first step looks at the files (below).
+    deploy = yaml.safe_load(workflows["ctx-deploy.yml"])[True]["push"]
+    assert "context/**" in deploy["paths"] and "**" not in deploy["paths"]
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_a_check_ctx_init_requires_reports_on_every_pull_request(embedded: bool):
+    """GitHub never reports a check whose workflow a filter skipped, so a PR that needs it could not merge."""
+    files = build(_opts(embedded=embedded))
+    for check in (integrations.CHECK_CHECK, integrations.TEST_CHECK):
+        wf = yaml.safe_load(files[f".github/workflows/{check}.yml"])
+        assert check in wf["jobs"]
+        event = wf[True]["pull_request"] or {}
+        assert not {k for k in event if k.startswith(("paths", "branches"))}, check
+
+
+THIS_WORKFLOW = ".github/workflows/ctx-test.yml"
+CI_ONLY = [".github/workflows/ctx-drift.yml", ".github/dependabot.yml"]
+
+
+@pytest.mark.parametrize(
+    "embedded, files, changed",
+    [
+        (False, CI_ONLY, "false"),
+        (False, [*CI_ONLY, "guides/café menu.md"], "true"),
+        (False, ["ctx.yaml"], "true"),
+        (False, [THIS_WORKFLOW], "true"),
+        # A page moved into .github/: GitHub lists the new path, and the old one beside it.
+        (False, [(".github/notes.md", "guides/notes.md")], "true"),
+        (False, [(".github/b.yml", ".github/a.yml")], "false"),
+        (False, [], "false"),
+        (True, ["models/orders.sql", *CI_ONLY, "docs/context/x.md"], "false"),
+        (True, ["models/orders.sql", "context/shared/guides/x.md"], "true"),
+        (True, [THIS_WORKFLOW], "true"),
+        (True, [("models/x.md", "context/x.md")], "true"),
+        (True, ["models/x\r\ncontext/y\t.md"], "false"),
+        # GitHub lists 3000 files at most, so the rest of this PR is unknown.
+        (True, [(f"models/{i}.sql", f"old/{i}.sql") for i in range(2999)], "false"),
+        (True, [f"models/{i}.sql" for i in range(3000)], "true"),
+        # The list could not be read.
+        (False, None, "true"),
+        (True, None, "true"),
+    ],
+)
+def test_ctx_test_passes_at_once_only_when_a_pr_changes_no_context(
+    tmp_path: Path, embedded: bool, files, changed: str
+):
+    wf = yaml.safe_load(build(_opts(embedded=embedded))[THIS_WORKFLOW])
+    first, second, *rest = wf["jobs"]["ctx-test"]["steps"]
+    # When the credentials step is skipped, so is every later step.
+    assert first["id"] == "context" and second["id"] == "creds"
+    assert second["if"] == "steps.context.outputs.changed != 'false'"
+    for step in rest:
+        needs = [c.strip() for c in step["if"].split("&&")]
+        assert (
+            "steps.creds.outputs.configured == 'true'" in needs
+            or "steps.skip.outcome == 'success'" in needs
+        ), step
+
+    pages = [f if isinstance(f, tuple) else (f, None) for f in files or []]
+    listed = [
+        {"filename": new, **({"previous_filename": old} if old else {})}
+        for new, old in pages
+    ]
+    (tmp_path / "files.json").write_text(json.dumps(listed))
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    # What `gh api --jq` prints for the step's filter, read from the arguments it was given.
+    gh.write_text(
+        f"""#!{sys.executable}
+import json, sys
+assert sys.argv[1:3] == ["api", "repos/acme/context/pulls/7/files?per_page=100"], sys.argv
+assert "--paginate" in sys.argv
+assert sys.argv[-1] == '.[] | [.filename, .previous_filename // ""] | @tsv', sys.argv
+tsv = str.maketrans({{"\\\\": r"\\\\", "\\n": r"\\n", "\\r": r"\\r", "\\t": r"\\t"}})
+for f in json.load(open({str(tmp_path / "files.json")!r})):
+    print(f["filename"].translate(tsv), f.get("previous_filename", "").translate(tsv), sep="\\t")
+sys.exit({1 if files is None else 0})
+"""
     )
+    gh.chmod(0o755)
+    out = tmp_path / "output"
+    run = subprocess.run(
+        ["bash", "-e", "-c", first["run"]],  # as GitHub runs a step
+        env={
+            "PATH": f"{gh.parent}:{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "acme/context",
+            "GITHUB_OUTPUT": str(out),
+            "PR": "7",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr
+    assert out.read_text() == f"changed={changed}\n"
+    assert ("Nothing to test" in run.stdout) == (changed == "false")
+    assert ("Could not list" in run.stdout) == (files is None)
 
 
 def test_a_template_the_embedded_edits_no_longer_match_fails_the_build():
