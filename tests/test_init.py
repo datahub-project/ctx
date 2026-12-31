@@ -68,7 +68,7 @@ def test_build_creates_profile_layout_and_eval_gate():
     assert "ctx test --repo ." in files[".github/workflows/ctx-test.yml"]
     assert "ctx check --repo ." in files[".github/workflows/ctx-check.yml"]
     assert "--base" in files[".github/workflows/ctx-check.yml"]
-    assert "'ctx:skip-evals'" in files[".github/workflows/ctx-test.yml"]
+    assert "ctx:skip-evals" in files[".github/workflows/ctx-test.yml"]
     for kind in ("routing", "decisions", "guides", "evals"):
         assert f"shared/{kind}/.gitkeep" in files
     for s in (
@@ -128,7 +128,8 @@ def test_every_ctx_command_in_an_embedded_workflow_runs_at_context():
         for p, t in files.items()
         if p.startswith(".github/workflows/")
     }
-    # A workflow added to the templates needs its embedded edits too.
+    # A workflow added to the templates needs its embedded edits too, unless it runs no ctx command.
+    assert not _ctx_commands(workflows.pop("ctx-test-labels.yml"))
     assert set(workflows) == set(EMBEDDED_EDITS)
     for name, text in workflows.items():
         commands = [c for c in _ctx_commands(text) if not c.startswith("ctx plugins")]
@@ -153,6 +154,238 @@ def test_a_check_ctx_init_requires_reports_on_every_pull_request(embedded: bool)
         assert check in wf["jobs"]
         event = wf[True]["pull_request"] or {}
         assert not {k for k in event if k.startswith(("paths", "branches"))}, check
+
+
+LABELS_WORKFLOW = ".github/workflows/ctx-test-labels.yml"
+CTX_LABELS = [
+    integrations.SKIP_LABEL,
+    "ctx:skip-answer-check",
+    integrations.ALL_EVALS_LABEL,
+]
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_a_label_never_replaces_the_result_of_a_required_check(embedded: bool):
+    """Branch protection reads a required check from its workflow's newest run. When ctx-test.yml ran on labels, a
+    label that changed nothing gave the PR a skipped ctx-test, which counts as passed, after the evals had failed."""
+    files = build(_opts(embedded=embedded))
+    required = {integrations.CHECK_CHECK, integrations.TEST_CHECK}
+    for path, text in files.items():
+        if not path.startswith(".github/workflows/"):
+            continue
+        wf = yaml.safe_load(text)
+        types = ((wf[True] or {}).get("pull_request") or {}).get("types") or []
+        reports = {job.get("name", key) for key, job in wf["jobs"].items()}
+        if path == LABELS_WORKFLOW:
+            assert set(types) == {"labeled", "unlabeled"}
+            assert not reports & required
+        else:
+            assert not {"labeled", "unlabeled"} & set(types), path
+        # A skipped job reports success too: a required one always runs.
+        for key in required & set(wf["jobs"]):
+            assert "if" not in wf["jobs"][key], path
+
+
+def test_only_a_ctx_label_starts_ctx_test_again():
+    wf = yaml.safe_load(build(_opts())[LABELS_WORKFLOW])
+    job = wf["jobs"]["ctx-test-labels"]
+    named = f"contains(fromJSON('{json.dumps(CTX_LABELS)}'), github.event.label.name)"
+    assert job["if"].startswith(f"{named} && ")
+    # Another label must not cancel the run a ctx label started: it gets a group of its own.
+    assert f"{named} && 'ctx' || github.run_id" in wf["concurrency"]["group"]
+    # What the job looks for is what ctx-test.yml names its runs.
+    title = yaml.safe_load(build(_opts())[THIS_WORKFLOW])["run-name"]
+    assert title.startswith("#${{ github.event.pull_request.number }}: ")
+
+
+def _fake_gh(tmp_path: Path, body: str) -> dict[str, str]:
+    """A `gh` that runs `body` (Python: `args` is its command line, `tried(what)` how often it has got there), a
+    `sleep` that returns at once, and the environment of a workflow step that finds both."""
+    head = f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+def tried(what):
+    f = Path({str(tmp_path)!r}) / ("tried-" + what)
+    n = 1 + (int(f.read_text()) if f.exists() else 0)
+    f.write_text(str(n))
+    return n
+"""
+    for name, text in {
+        "gh": head + body,
+        "sleep": f"#!/bin/sh\necho $1 >> '{tmp_path}/slept'\n",
+    }.items():
+        f = tmp_path / "bin" / name
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(text)
+        f.chmod(0o755)
+    return {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "acme/context",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "PR": "7",
+        "SHA": "abc",
+    }
+
+
+@pytest.mark.parametrize(
+    "labels, skip, all_evals",
+    [
+        ([], "false", "false"),
+        (["bug", "not ctx:skip-evals", "ctx:skip-evals-later"], "false", "false"),
+        (["bug", "ctx:skip-evals"], "true", "false"),
+        (["ctx:skip-answer-check"], "true", "false"),
+        (["ctx:all-evals"], "false", "true"),
+        (["ctx:all-evals", "ctx:skip-evals"], "true", "true"),
+        # GitHub keeps the case a team gave a label, and compares without it.
+        (["CTX:Skip-Evals"], "true", "false"),
+        (["Ctx:All-Evals"], "false", "true"),
+    ],
+)
+@pytest.mark.parametrize("failures", [0, 2, 3])
+def test_ctx_test_reads_the_labels_when_it_runs(
+    tmp_path: Path, labels: list[str], skip: str, all_evals: str, failures: int
+):
+    """A run started again has the event of its first start, with the labels of that moment. Labels it can't read fail
+    the check: without them it might skip evals someone asked for, and pass."""
+    text = build(_opts())[THIS_WORKFLOW]
+    assert "github.event.pull_request.labels" not in text
+    steps = yaml.safe_load(text)["jobs"]["ctx-test"]["steps"]
+    by_id = {s["id"]: s for s in steps if "id" in s}
+    assert by_id["skip"]["if"].endswith("&& steps.labels.outputs.skip == 'true'")
+    assert by_id["gate"]["env"]["ALL_EVALS"] == "${{ steps.labels.outputs.all }}"
+    env = _fake_gh(
+        tmp_path,
+        f"""
+assert args == ["api", "repos/acme/context/pulls/7", "--jq", ".labels[].name"], args
+if tried("labels") <= {failures}:
+    print('{{"message": "Bad gateway"}}')  # gh prints the answer's body, whatever --jq asks
+    sys.exit("HTTP 502")
+for name in {labels!r}: print(name)
+""",
+    )
+    run = subprocess.run(
+        ["bash", "-e", "-c", by_id["labels"]["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if failures == 3:
+        assert run.returncode == 1 and "::error" in run.stdout
+        assert not (tmp_path / "output").exists()
+        return
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "output").read_text() == f"skip={skip}\nall={all_evals}\n"
+
+
+@pytest.mark.parametrize(
+    "case, does, says",
+    [
+        # Newest first, as GitHub lists them. #70 is another PR with the same commit.
+        ({"runs": [(3, "#70: x"), (2, "#7: x"), (1, "#7: x")]}, ["rerun"], None),
+        ({"ends_after": 3}, ["cancel", "rerun"], None),
+        # It ended by itself, so GitHub refuses to cancel it.
+        ({"ends_after": 1, "refuses": {"cancel": 9}}, ["cancel", "rerun"], None),
+        (
+            {"ends_after": 3, "refuses": {"cancel": 1}},
+            ["cancel", "cancel", "rerun"],
+            None,
+        ),
+        # A newer commit has its own run, which this one would cancel.
+        ({"pr": "open def"}, [], None),
+        ({"pr": "closed abc"}, [], None),
+        # The title of a run from before `ctx upgrade` is the PR's own.
+        ({"runs": [(3, "#70: x"), (1, "Fix #7: x")]}, [], "Found no ctx test run"),
+        ({"refuses": {"rerun": 2}}, ["rerun"] * 3, None),
+        ({"refuses": {"rerun": 9}}, ["rerun"] * 3, "did not start"),
+        # GitHub started it, but the answer was lost.
+        ({"refuses": {"rerun": 1}, "started": True}, ["rerun"], None),
+        # Each question is asked three times.
+        ({"broken": {"runs": 2, "run": 2, "pr": 2}}, ["rerun"], None),
+        ({"broken": {"runs": 3}}, [], "Could not list"),
+        ({"broken": {"run": 3}}, [], "Could not read the ctx test run"),
+        ({"broken": {"pr": 3}}, [], "Could not read the PR"),
+    ],
+)
+def test_a_ctx_label_starts_the_prs_newest_run_again(tmp_path: Path, case, does, says):
+    wf = yaml.safe_load(build(_opts())[LABELS_WORKFLOW])
+    (step,) = wf["jobs"]["ctx-test-labels"]["steps"]
+    case = {
+        "runs": [(2, "#7: x")],
+        "ends_after": 0,  # how often the run is still going when asked
+        "pr": "open abc",
+        "refuses": {},  # how many of these calls GitHub refuses
+        "started": False,  # whether a refused rerun started all the same
+        "broken": {},  # how many of these questions fail
+    } | case
+    log = tmp_path / "log"
+    env = _fake_gh(
+        tmp_path,
+        f"""
+case, log = {case!r}, Path({str(log)!r})
+repo = "repos/acme/context"
+if args[:3] == ["api", "-X", "POST"]:
+    verb = args[3].removeprefix(repo + "/actions/runs/2/")
+    with log.open("a") as f: f.write(verb + "\\n")
+    sys.exit("HTTP 403" if tried(verb) <= case["refuses"].get(verb, 0) else 0)
+path, flag, jq = args[1:]
+assert flag == "--jq", args
+def ask(what):
+    n = tried(what) - case["broken"].get(what, 0)
+    if n <= 0:
+        print('{{"message": "Bad gateway"}}')  # gh prints the answer's body, whatever --jq asks
+        sys.exit("HTTP 502")
+    return n
+if path == repo + "/actions/workflows/ctx-test.yml/runs?event=pull_request&head_sha=abc&per_page=100":
+    assert jq == '[.workflow_runs[] | select(.display_title | startswith("#7: ")) | .id][0] // empty', jq
+    ask("runs")
+    print(next((i for i, title in case["runs"] if title.startswith("#7: ")), ""))
+elif path == repo + "/pulls/7":
+    assert jq == '.state + " " + .head.sha', jq
+    ask("pr")
+    print(case["pr"])
+else:
+    assert (path, jq) == (repo + "/actions/runs/2", '.status + " " + (.run_attempt | tostring)'), args
+    going = ask("run") <= case["ends_after"]
+    again = case["started"] and log.exists() and "rerun" in log.read_text()
+    print("in_progress 1" if going else "queued 2" if again else "completed 1")
+""",
+    )
+    run = subprocess.run(
+        ["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True
+    )
+    assert (log.read_text().splitlines() if log.exists() else []) == does, run.stderr
+    assert run.returncode == (1 if says else 0), run.stderr
+    assert ("::error" in run.stdout) == bool(says)
+    if says:
+        assert says in run.stdout and "close and reopen the PR" in run.stdout
+
+
+def test_the_labels_job_has_time_to_say_what_to_do(tmp_path: Path):
+    """At worst GitHub cancels nothing, starts nothing, and answers each question on the third try."""
+    wf = yaml.safe_load(build(_opts())[LABELS_WORKFLOW])
+    job = wf["jobs"]["ctx-test-labels"]
+    env = _fake_gh(
+        tmp_path,
+        """
+if args[1] == "-X" or tried("ask") % 3:
+    sys.exit("HTTP 502")
+path = args[1].split("?")[0]
+if path.endswith("/runs"):
+    print(2 if tried("runs") == 6 else "")
+else:
+    print("open abc" if path.endswith("/pulls/7") else "in_progress 1")
+""",
+    )
+    run = subprocess.run(
+        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 1 and "close and reopen the PR" in run.stdout, run.stderr
+    waited = sum(int(s) for s in (tmp_path / "slept").read_text().split())
+    assert 15 * 60 < waited < (job["timeout-minutes"] - 10) * 60
 
 
 THIS_WORKFLOW = ".github/workflows/ctx-test.yml"

@@ -1,4 +1,6 @@
 name: ctx test
+# ctx-test-labels.yml finds a PR's run by this number.
+run-name: "#${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}"
 
 # ctx test: the static tests, then the evals this PR affects, on the base and on the PR, and fails when an eval
 # got worse. Run the same command locally before you push.
@@ -11,10 +13,12 @@ name: ctx test
 
 on:
   pull_request:
-    # labeled/unlabeled: the ctx:skip-evals label skips the evals (a bulk import, a mass edit); removing it runs
-    # them again. ctx:skip-answer-check, its earlier name, works too. ctx check still runs. The ctx:all-evals
-    # label runs every affected eval, past the cap (ctx.yaml test.max_evals, else 6).
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # The ctx:skip-evals label skips the evals (a bulk import, a mass edit); removing it runs them again.
+    # ctx:skip-answer-check, its earlier name, works too. ctx check still runs. The ctx:all-evals label runs every
+    # affected eval, past the cap (ctx.yaml test.max_evals, else 6). ctx-test-labels.yml runs this workflow again
+    # when one of them changes. Don't add labeled or unlabeled here: a run for any label would replace the result of
+    # the evals, and a PR whose evals failed could merge.
+    types: [opened, synchronize, reopened]
     # No `paths` filter: branch protection can require this check (`ctx init --protect`), and GitHub never reports a
     # check whose workflow a filter skipped, so the PR could not merge. The job's first step looks at the files.
 
@@ -28,11 +32,6 @@ concurrency:
 
 jobs:
   ctx-test:
-    # Other labels don't change what is checked.
-    if: >-
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
-      || github.event.label.name == 'ctx:skip-evals' || github.event.label.name == 'ctx:skip-answer-check'
-      || github.event.label.name == 'ctx:all-evals'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -113,9 +112,32 @@ jobs:
           fi
           ctx plugins
 
+      # Read now, not from the event: a run started again keeps the labels of its first start.
+      - name: Read the PR's labels
+        id: labels
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          for try in 1 2 3; do
+            if labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.labels[].name'); then break; fi
+            if [ "$try" = 3 ]; then
+              echo "::error title=ctx test::Could not read this PR's labels, which say what to run. Run this job again."
+              exit 1
+            fi
+            sleep 5
+          done
+          # In any case, as GitHub compares labels.
+          has() { if printf '%s\n' "$labels" | grep -qixF "$1"; then echo true; else echo false; fi; }
+          skip=$(has ctx:skip-evals)
+          if [ "$skip" = "false" ]; then skip=$(has ctx:skip-answer-check); fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "all=$(has ctx:all-evals)" >> "$GITHUB_OUTPUT"
+
       - name: Skipped by label
         id: skip
-        if: steps.creds.outputs.configured == 'true' && (contains(github.event.pull_request.labels.*.name, 'ctx:skip-evals') || contains(github.event.pull_request.labels.*.name, 'ctx:skip-answer-check'))
+        if: steps.creds.outputs.configured == 'true' && steps.labels.outputs.skip == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/gate"
           # shellcheck disable=SC2016 # the backticks are Markdown, not a command
@@ -130,7 +152,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CTX_HARNESS: ${{ vars.CTX_HARNESS }}
-          ALL_EVALS: ${{ contains(github.event.pull_request.labels.*.name, 'ctx:all-evals') }}
+          ALL_EVALS: ${{ steps.labels.outputs.all }}
           # Tells ctx test this workflow reads the ctx:all-evals label, so a capped run's comment may suggest it.
           CTX_ALL_EVALS_LABEL: "1"
         run: |

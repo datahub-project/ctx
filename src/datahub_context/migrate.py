@@ -781,6 +781,9 @@ def _tooling(repo: Path, root: str, drop_gate_alias: bool = False) -> list[str]:
         if (legacy_gate.exists() or has_alias) and not drop_gate_alias:
             test_text = scaffold.with_gate_alias(test_text)
         targets[f"{wf_dir}ctx-test.yml"] = test_text
+        # ctx-test.yml no longer runs on labels: this one starts it again when a ctx label changes.
+        labels_wf = f"{wf_dir}ctx-test-labels.yml"
+        targets[labels_wf] = fresh[labels_wf]
         if test_wf.exists() and (
             moved := _carry_eval_cap(test_wf, repo / root.strip("/. ") / "ctx.yaml")
         ):

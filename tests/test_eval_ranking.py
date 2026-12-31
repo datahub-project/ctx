@@ -223,8 +223,8 @@ def test_the_ci_workflow_runs_every_eval_under_the_all_evals_label():
         .joinpath("templates/ctx-test.yml")
         .read_text()
     )
-    assert "github.event.label.name == 'ctx:all-evals'" in wf
-    assert "contains(github.event.pull_request.labels.*.name, 'ctx:all-evals')" in wf
+    assert "all=$(has ctx:all-evals)" in wf
+    assert "ALL_EVALS: ${{ steps.labels.outputs.all }}" in wf
     assert "all=(--all-evals)" in wf
     assert 'CTX_ALL_EVALS_LABEL: "1"' in wf
 

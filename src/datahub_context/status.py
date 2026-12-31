@@ -236,6 +236,13 @@ def _tooling(repo_path: Path, root: str) -> list[str]:
         )
         if text not in want:
             stale.append(f"{wf} ({NEWER})")
+    labels_wf = ".github/workflows/ctx-test-labels.yml"
+    if (repo_path / ".github/workflows/ctx-test.yml").exists():
+        f = repo_path / labels_wf
+        if not f.exists():
+            stale.append(f"{labels_wf} (missing)")
+        elif f.read_text(encoding="utf-8") != fresh[labels_wf]:
+            stale.append(f"{labels_wf} ({NEWER})")
     if (repo_path / ".github/workflows/eval-gate.yml").exists():
         stale.append(".github/workflows/eval-gate.yml")
     drift_wf = repo_path / ".github/workflows/ctx-drift.yml"

@@ -838,6 +838,41 @@ def test_upgrade_brings_an_older_deploy_workflow_up_to_date(repo):
     assert "CTX_PLUGINS: ${{ vars.CTX_PLUGINS }}" in wf.read_text()
 
 
+def test_upgrade_adds_the_workflow_that_answers_to_labels(repo):
+    labels = repo / ".github/workflows/ctx-test-labels.yml"
+    text = labels.read_text()  # ctx init writes it next to ctx-test.yml
+
+    def stale() -> list[str]:
+        found = envelope(ctx("status", "-C", str(repo), "--json"))["tooling"]["stale"]
+        return [s for s in found if "ctx-test-labels.yml" in s]
+
+    assert stale() == []
+    labels.write_text(text + "# a local edit\n")
+    assert stale() == [
+        ".github/workflows/ctx-test-labels.yml (this ctx writes a different version)"
+    ]
+    labels.unlink()
+    commit_all(repo, "from before the labels workflow")
+    assert stale() == [".github/workflows/ctx-test-labels.yml (missing)"]
+    ctx("upgrade", "-C", str(repo))
+    assert labels.read_text() == text and stale() == []
+
+
+def test_upgrade_says_open_prs_keep_the_old_ctx_test_workflow(repo):
+    def todo(*args: str) -> list[dict]:
+        found = envelope(ctx("upgrade", "-C", str(repo), "--json", *args))["todo"]
+        return [t for t in found if t["path"].endswith("ctx-test.yml")]
+
+    assert todo() == []  # nothing to change
+    wf = repo / ".github/workflows/ctx-test.yml"
+    wf.write_text(wf.read_text() + "# from an earlier ctx\n")
+    commit_all(repo, "an older workflow")
+    (note,) = todo("--dry-run")
+    assert note["kind"] == "review"
+    assert "already open" in note["detail"] and "branch is updated" in note["detail"]
+    assert todo() == [note] and todo() == []
+
+
 def test_a_publishing_repo_gets_the_hourly_drift_check(repo):
     drift = repo / ".github/workflows/ctx-drift.yml"
     text = drift.read_text()  # ctx init writes it next to ctx-deploy.yml
