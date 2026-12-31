@@ -41,7 +41,8 @@ unreviewed and untested.
   [open formats](#open-standards).
 - **Checks on every edit:** offline, in under a second.
 - **Tests for your context:** evals are questions with a known answer. Every pull request runs the ones it affects, on
-  `main` and on the branch, so you see whether an answer got better or worse before you merge.
+  `main` and on the branch, so you see whether an answer got better or worse before you merge. This needs an
+  [eval harness](#what-needs-datahub).
 - **Publishing on merge:** pages go to [DataHub](https://datahub.com), the open source context platform, where agents
   and people find them.
 - **Ready for coding agents:** every repo comes with [skills and instructions](#use-it-with-your-coding-agent) for them.
@@ -155,8 +156,8 @@ Push the repo to GitHub, then store the secrets and require the checks on `main`
 ctx init . --github acme/context --set-secrets --protect
 ```
 
-Merges only preview at first. When the preview looks right, set `deploy: merge` in `ctx.yaml`. From then on, the
-workflows `ctx init` wrote run these steps for you:
+The workflows `ctx init` wrote now run these steps for you. Merges only preview what they would publish. When the preview
+looks right, set `deploy: merge` in `ctx.yaml` to publish for real.
 
 | When | Workflow | What happens |
 |---|---|---|
