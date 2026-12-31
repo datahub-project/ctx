@@ -2625,7 +2625,7 @@ outside CI. `ctx_error` goes when ctx itself failed (an unhandled exception), or
 | Property | On | Value |
 |---|---|---|
 | `command` | all | The top-level command (`test`, `deploy`, ...). Never its arguments. |
-| `outcome`, `exit_code`, `duration_s` | command events | `ok`, `findings`, `usage`, `environment`, `inconclusive` (exit 0–4, §7.5), `crash`, `interrupted`. A failed check or eval is `findings`, not a failure. |
+| `outcome`, `exit_code`, `duration_s` | command events | `ok`, `findings`, `usage`, `environment`, `inconclusive` (exit 0–4, §7.5), `error` (any other exit code, sent as it is; one that is not a number is sent as 1), `crash`, `interrupted`. A failed check or eval is `findings`, not a failure. |
 | `ctx_version`, `datahub_version`, `python`, `os`, `arch` | all | Versions; `datahub_version` is the installed `acryl-datahub`, when there is one. |
 | `ci`, `ci_provider`, `trigger` | all | Whether it ran in CI, which (`github_actions`, `gitlab`, ..., `other`), and on GitHub Actions the event that started the run (`push`, `pull_request`, `schedule`). |
 | `workflow` | all, in CI | Which workflow `ctx init` wrote this runs in: `check`, `test`, `deploy` or `drift` (from `CTX_WORKFLOW`, else the GitHub Actions workflow's name in a context repo); `other` for an unknown `CTX_WORKFLOW`. |

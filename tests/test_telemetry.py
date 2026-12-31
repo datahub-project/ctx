@@ -4,6 +4,7 @@
 
 import json
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import click
 import pytest
 import yaml
 from click.testing import CliRunner
-from conftest import git
+from conftest import REAL_SINKS, git
 
 from datahub_context import telemetry
 from datahub_context.cli import _Command, main
@@ -256,6 +257,105 @@ def test_notes_add_counts(sink: FakeSink) -> None:
     assert "frames" not in got["ctx_error"]
 
 
+TEXT = "https://example.invalid/x"
+
+
+class TextCode(click.ClickException):
+    exit_code = TEXT
+
+
+def _exit_with_text(ctx: click.Context) -> None:
+    ctx.exit(TEXT)
+
+
+def _raise_text_code(ctx: click.Context) -> None:
+    raise TextCode("m")
+
+
+def _exit_with_true(ctx: click.Context) -> None:
+    ctx.exit(True)
+
+
+def _sys_exit_with_text(ctx: click.Context) -> None:
+    sys.exit(TEXT)
+
+
+def _sys_exit_with_float(ctx: click.Context) -> None:
+    sys.exit(2.0)
+
+
+@pytest.mark.parametrize(
+    "leave,outcome",
+    [
+        (_exit_with_text, "error"),
+        (_raise_text_code, "error"),
+        (_exit_with_true, "findings"),
+        (_sys_exit_with_text, "error"),
+        (_sys_exit_with_float, "error"),
+    ],
+)
+def test_the_exit_code_sent_is_a_number(sink: FakeSink, leave, outcome: str) -> None:
+    """An exit can carry anything as its code; ctx exits 1 with text, and sends 1, never the text."""
+
+    @main.command(name="exit-for-test", hidden=True)
+    @click.pass_context
+    def leaving(ctx: click.Context) -> None:
+        leave(ctx)
+
+    try:
+        res = run("exit-for-test")
+    finally:
+        main.commands.pop("exit-for-test")
+    cmd = events(sink)["ctx_command"]
+    assert type(cmd["exit_code"]) is int and cmd["exit_code"] == res.exit_code == 1
+    assert cmd["outcome"] == outcome
+    assert TEXT not in json.dumps(sink.sent)
+
+
+def test_a_note_never_replaces_what_ctx_sets(sink: FakeSink) -> None:
+    @main.command(name="clash-for-test", hidden=True)
+    def clash() -> None:
+        telemetry.note(
+            evals_ran=2,
+            exit_code=TEXT,
+            outcome="ok",
+            duration_s=-1,
+            distinct_id="mine",
+            time=1,
+            command="other",
+            ctx_version="0",
+            **{"$insert_id": "mine"},
+        )
+        raise SystemExit(3)
+
+    try:
+        run("clash-for-test")
+    finally:
+        main.commands.pop("clash-for-test")
+    cmd = events(sink)["ctx_command"]
+    assert cmd["evals_ran"] == 2
+    assert cmd["exit_code"] == 3 and cmd["outcome"] == "environment"
+    assert cmd["duration_s"] >= 0 and cmd["time"] > 1
+    assert cmd["distinct_id"] == cmd["machine_id"] != "mine"
+    assert cmd["$insert_id"] != "mine" and cmd["command"] == "clash-for-test"
+    assert cmd["ctx_version"] == telemetry._version("datahub-context")
+    assert TEXT not in json.dumps(sink.sent)
+
+
+def test_no_test_reaches_a_real_sink(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """conftest: with telemetry on and no fake sink, a test's events go nowhere, also those sent after it ended."""
+    assert telemetry._sinks() == []  # first: were it not so, what follows would send
+    posted: list = []
+    monkeypatch.setattr(telemetry.requests, "post", lambda *a, **k: posted.append(a))
+    monkeypatch.chdir(tmp_path)
+    sent: list = []
+    telemetry._deliver(telemetry.Run(command="explain"), 0, False, {}, "m", True, sent)
+    assert {e["event"] for e in sent} == {"ctx_command", "ctx_install"}
+    assert posted == []
+
+
 def test_named_events_for_init_test_deploy() -> None:
     assert telemetry.EVENTS == {
         "init": "ctx_repo_init",
@@ -300,7 +400,7 @@ def test_sinks_replace_the_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     for case, want in (("only", [own]), ("both", [other]), ("off", [])):
         monkeypatch.setattr(telemetry.md, "entry_points", lambda group, c=case: eps[c])
-        assert telemetry._sinks() == want, case
+        assert REAL_SINKS() == want, case
 
 
 def test_init_writes_a_random_repo_id(tmp_path: Path) -> None:

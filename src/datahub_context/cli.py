@@ -110,7 +110,7 @@ class _Sections(_Group):
         try:
             return super().invoke(ctx)
         except SystemExit as e:
-            code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            code = 0 if e.code is None else e.code  # type: ignore[assignment]  # text too: telemetry sends 1
             raise
         except click.exceptions.Exit as e:
             code = e.exit_code
