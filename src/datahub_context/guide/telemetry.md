@@ -17,8 +17,8 @@ itself, which is its own default for CI, not a choice someone made. In any other
 
 What is sent, one event per command, plus `ctx_install` (first run on a machine, outside CI), `ctx_repo_init`,
 `ctx_eval_run`, `ctx_deploy` and `ctx_error`:
-- the command, its outcome (ok, findings, usage, environment, inconclusive, crash, interrupted), exit code and
-  duration
+- the command, its outcome (ok, findings, usage, environment, inconclusive for exit codes 0-4; error for any other;
+  crash, interrupted), exit code (always a number) and duration
 - versions: ctx, the datahub package, Python, the OS and CPU; whether it ran in CI and which CI; what started a
   GitHub Actions run (push, pull_request, schedule), and which ctx workflow it was (check, test, deploy, drift)
 - counts: evals affected, run and errored; documents and records written by a deploy

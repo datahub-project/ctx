@@ -549,19 +549,26 @@ def _events(
         "machine_id": None if provider else machine_id,
         **_common(run, env),
     }
+    # An exit can carry text, or any value, as its code (`sys.exit("...")`, `ctx.exit("...")`), and the process then
+    # exits 1: the event says 1 and the outcome "error", never the value.
+    numeric = code is None or isinstance(code, int)
+    exit_code = None if code is None else int(code) if isinstance(code, int) else 1
     outcome = (
         "interrupted"
         if interrupted
         else "crash"
         if run.error
         else OUTCOMES.get(code or 0, "error")
+        if numeric
+        else "error"
     )
     props = {
+        # First, so a noted count never replaces a field ctx sets.
+        **run.props,
         **base,
         "outcome": outcome,
-        "exit_code": code,
+        "exit_code": exit_code,
         "duration_s": round(time.monotonic() - run.started, 1),
-        **run.props,
     }
     events: list[dict[str, Any]] = [{"event": "ctx_command", "properties": props}]
     if run.command in EVENTS and run.noted:

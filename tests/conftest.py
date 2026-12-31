@@ -6,8 +6,15 @@ from pathlib import Path
 
 import pytest
 
+from datahub_context import telemetry
+
 # Every process the tests start (ctx in a subprocess, a plugin's own venv) inherits this: tests never send telemetry.
 os.environ["CTX_TELEMETRY_ENABLED"] = "false"
+# In this process, a test that turns telemetry on still reaches no real sink (ctx's own endpoint, an installed
+# plugin's): its events go nowhere. This lasts the whole run, because a send can outlive its test, after the test's
+# own patches are undone. test_telemetry.py puts a fake sink over it; REAL_SINKS is for the test of the lookup itself.
+REAL_SINKS = telemetry._sinks
+telemetry._sinks = lambda: []
 
 
 def git(cwd: Path, *a: str) -> str:
