@@ -289,6 +289,74 @@ for name in {labels!r}: print(name)
     assert (tmp_path / "output").read_text() == f"skip={skip}\nall={all_evals}\n"
 
 
+@pytest.mark.parametrize("embedded", [False, True])
+def test_the_evals_run_unless_a_label_skips_them(embedded: bool):
+    """Branch protection can require this check, and a job whose evals step was skipped still passes. So nothing but
+    the label skips it once credentials are set, and no failure is ignored."""
+    job = yaml.safe_load(build(_opts(embedded=embedded))[THIS_WORKFLOW])["jobs"][
+        "ctx-test"
+    ]
+    by_id = {s["id"]: s for s in job["steps"] if "id" in s}
+    ready = "steps.creds.outputs.configured == 'true'"
+    assert by_id["labels"]["if"] == ready
+    assert by_id["skip"]["if"] == f"{ready} && steps.labels.outputs.skip == 'true'"
+    assert by_id["gate"]["if"] == f"{ready} && steps.skip.outcome == 'skipped'"
+    assert not [s for s in (job, *job["steps"]) if s.get("continue-on-error")]
+
+
+@pytest.mark.parametrize(
+    "url, token, configured",
+    [
+        ("https://acme.example.com/gms", "t", "true"),
+        ("https://acme.example.com/gms", "", "false"),
+        ("", "t", "false"),
+    ],
+)
+def test_ctx_test_knows_whether_credentials_are_set(
+    tmp_path: Path, url: str, token: str, configured: str
+):
+    steps = yaml.safe_load(build(_opts())[THIS_WORKFLOW])["jobs"]["ctx-test"]["steps"]
+    run = next(s["run"] for s in steps if s.get("id") == "creds")
+    env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "DATAHUB_GMS_URL": url,
+        "DATAHUB_GMS_TOKEN": token,
+    }
+    subprocess.run(["bash", "-e", "-c", run], env=env, check=True, capture_output=True)
+    assert (tmp_path / "output").read_text() == f"configured={configured}\n"
+
+
+@pytest.mark.parametrize("code", [0, 1, 3])
+@pytest.mark.parametrize("all_evals", ["false", "true"])
+def test_the_evals_step_runs_ctx_test_and_ends_as_it_does(
+    tmp_path: Path, all_evals: str, code: int
+):
+    steps = yaml.safe_load(build(_opts())[THIS_WORKFLOW])["jobs"]["ctx-test"]["steps"]
+    run = next(s["run"] for s in steps if s.get("id") == "gate")
+    for side in ("base", "head"):
+        run = run.replace(
+            "${{ github.event.pull_request.%s.sha }}" % side, f"{side}-sha"
+        )
+    ctx = tmp_path / "ctx"
+    ctx.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{tmp_path}/args'\nexit {code}\n"
+    )
+    ctx.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": "/tmp/runner",
+        "ALL_EVALS": all_evals,
+    }
+    assert subprocess.run(["bash", "-e", "-c", run], env=env).returncode == code
+    # Not --dry-run or --static: they pass without running an eval.
+    assert (tmp_path / "args").read_text().splitlines() == [
+        *("test", "--repo", ".", "--base", "base-sha", "--head", "head-sha"),
+        *(["--all-evals"] if all_evals == "true" else []),
+        *("--report", "github", "--out", "/tmp/runner/gate"),
+    ]
+
+
 @pytest.mark.parametrize(
     "case, does, says",
     [
