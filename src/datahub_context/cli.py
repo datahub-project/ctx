@@ -5964,6 +5964,16 @@ def upgrade(
         )
     steps = (["ctx upgrade"] if dry_run else ["ctx check"]) if changed else []
     todo = kind_changes(repo_path, root) + cfg_notes + evals_notes
+    if (test_wf := ".github/workflows/ctx-test.yml") in changed:
+        # GitHub runs a PR's workflows from its last merge commit, also when the PR is closed and opened again.
+        todo.append(
+            {
+                "kind": "review",
+                "path": test_wf,
+                "detail": "a PR that is already open keeps the old workflow until its branch is updated: do that "
+                "once this change is on the main branch",
+            }
+        )
     if as_json:
         click.echo(
             output.envelope(

@@ -71,6 +71,7 @@ runbooks/<slug>.md             procedures people follow
 skills/<name>/SKILL.md         procedures agents carry out, company-wide: Agent Skills bundles (§11)
 .github/workflows/ctx-check.yml  runs `ctx check` on every PR (check name `ctx-check`)
 .github/workflows/ctx-test.yml   runs `ctx test` on every PR that touches context, and passes on the rest (check name `ctx-test`)
+.github/workflows/ctx-test-labels.yml  runs ctx-test.yml again when a ctx label is added or removed (§8.4)
 .github/workflows/ctx-deploy.yml runs `ctx deploy` on every merge to main (§7.7); `ctx upgrade` refreshes it only where present
 .github/workflows/ctx-drift.yml  runs `ctx deploy --check` hourly and tracks the result in one issue, and the repo's tooling in another (§7.7); with ctx-deploy.yml
 .pre-commit-config.yaml        runs `ctx check --changed -q`
@@ -2397,6 +2398,18 @@ has a `ctx` or `context` part) it sets `CTX_INDEX_URL` to the index, `CTX_PLUGIN
 `CTX_HARNESS` to DataHub Cloud's harness. A repository
 variable already set to another value is kept and reported. Anything else (no index, an index without
 a plugin, an index it cannot read) sets none of them, and `ctx init` says why.
+
+**Labels in CI.** `ctx:skip-evals` (or its earlier name, `ctx:skip-answer-check`) skips the evals, and `ctx:all-evals`
+lifts the cap. `ctx-test.yml` reads the PR's labels when it runs, and never runs on a label event: branch protection
+reads a required check from its workflow's newest run, so a run for any other label would replace the result of the
+evals. `ctx-test-labels.yml` runs on label events instead. When one of these three labels is added to or removed from
+an open PR, it starts the PR's newest `ctx-test` run again; any other label does nothing. Until that run starts, the
+PR keeps the result it had. When it can't be started (GitHub refuses for a run older than a month, and one from before
+`ctx upgrade` added this workflow has the old labels), `ctx-test-labels` fails and says to close and reopen the PR, or
+push a commit, either of which starts a new run. GitHub runs a PR's workflows from its last merge commit, so a PR that
+was open before `ctx upgrade` changed them keeps the old ones until its branch is updated; the upgrade says so. GitHub
+keeps checks by commit, so of two open PRs with the same head commit, the one whose `ctx-test` run was created last
+decides the check for both.
 
 **Index credentials.** Every workflow's install step authenticates to `CTX_INDEX_URL` with the secrets
 `CTX_INDEX_USERNAME`/`CTX_INDEX_PASSWORD` when `CTX_INDEX_PASSWORD` is set. Otherwise, when the index is on the same

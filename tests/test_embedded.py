@@ -144,6 +144,7 @@ def test_the_embedded_flow_works_from_anywhere_in_the_dbt_repo(embedded):
     ) == {
         ".github/workflows/ctx-check.yml",
         ".github/workflows/ctx-test.yml",
+        ".github/workflows/ctx-test-labels.yml",
         ".github/workflows/ctx-deploy.yml",
         ".github/workflows/ctx-drift.yml",
         *(f".claude/skills/{s}/SKILL.md" for s in scaffold.SKILLS),

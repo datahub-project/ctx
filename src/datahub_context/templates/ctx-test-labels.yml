@@ -1,0 +1,86 @@
+name: ctx test labels
+
+# Runs ctx test again when someone adds or removes a label that changes it: ctx:skip-evals (also by its earlier name,
+# ctx:skip-answer-check) or ctx:all-evals.
+# This is a separate workflow because branch protection reads a required check from the newest run of its workflow.
+# If ctx-test.yml ran on labels itself, any label would replace the result of the evals, and a PR whose evals failed
+# could merge. So this one starts the same run again.
+
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+# The newest of these labels wins. Any other label gets a group of its own, so it can't cancel one of these.
+concurrency:
+  group: >-
+    ctx-test-labels-${{ github.event.pull_request.number }}-${{
+    contains(fromJSON('["ctx:skip-evals", "ctx:skip-answer-check", "ctx:all-evals"]'), github.event.label.name)
+    && 'ctx' || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  ctx-test-labels:
+    # A PR from a fork gets no secrets, so its evals never run, and its token can't start a run.
+    if: >-
+      contains(fromJSON('["ctx:skip-evals", "ctx:skip-answer-check", "ctx:all-evals"]'), github.event.label.name)
+      && github.event.pull_request.state == 'open'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # The waits below add up to 18 minutes at worst, and then the job still has to say what to do.
+    timeout-minutes: 30
+    steps:
+      - name: Run ctx test again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          fail() {
+            echo "::error title=ctx test::$1 To run it with this PR's labels, close and reopen the PR or push a commit."
+            exit 1
+          }
+          # Tried three times: until the run starts again, the PR keeps the result it had with its old labels.
+          get() {
+            for _ in 1 2 3; do
+              if answer=$(gh api "$@"); then printf '%s' "$answer"; return 0; fi
+              sleep 5
+            done
+            return 1
+          }
+          repo="repos/$GITHUB_REPOSITORY"
+          # Two PRs can have the same head commit, so look for this PR's number in the run's name (ctx-test.yml's
+          # run-name). A PR opened with a label may not have its run yet. A run from before `ctx upgrade` added that
+          # name can't help: started again, it would use the old workflow and the old labels.
+          runs="$repo/actions/workflows/ctx-test.yml/runs?event=pull_request&head_sha=$SHA&per_page=100"
+          newest="[.workflow_runs[] | select(.display_title | startswith(\"#$PR: \")) | .id][0] // empty"
+          for _ in 1 2 3 4 5 6; do
+            id=$(get "$runs" --jq "$newest") || fail "Could not list the ctx test runs."
+            if [ -n "$id" ]; then break; fi
+            sleep 5
+          done
+          if [ -z "$id" ]; then fail "Found no ctx test run of this PR to start again."; fi
+          run="$repo/actions/runs/$id"
+          state='.status + " " + (.run_attempt | tostring)'
+          asked=""
+          for _ in $(seq 60); do
+            now=$(get "$run" --jq "$state") || fail "Could not read the ctx test run."
+            if [ "${now% *}" = completed ]; then break; fi
+            # Refused when the run has just ended by itself, which is as good.
+            if [ -z "$asked" ] && gh api -X POST "$run/cancel" > /dev/null; then asked=yes; fi
+            sleep 5
+          done
+          # A commit pushed meanwhile has a run of its own, which reads the labels. This one would cancel it.
+          pr=$(get "$repo/pulls/$PR" --jq '.state + " " + .head.sha') || fail "Could not read the PR."
+          if [ "$pr" != "open $SHA" ]; then echo "The PR has a newer commit, or is closed."; exit 0; fi
+          for _ in 1 2 3; do
+            if gh api -X POST "$run/rerun" > /dev/null; then exit 0; fi
+            sleep 5
+            # A new attempt: it started, and only the answer was lost.
+            again=$(get "$run" --jq "$state") || again=$now
+            if [ "${again#* }" != "${now#* }" ]; then exit 0; fi
+          done
+          fail "GitHub did not start the ctx test run again."

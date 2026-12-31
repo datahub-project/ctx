@@ -585,6 +585,7 @@ def build(opts: InitOptions) -> dict[str, str]:
         f"{root}shared/routing/.gitkeep": "",
         f"{root}shared/decisions/.gitkeep": "",
         ".github/workflows/ctx-test.yml": _template("ctx-test.yml"),
+        ".github/workflows/ctx-test-labels.yml": _template("ctx-test-labels.yml"),
         ".pre-commit-config.yaml": PRE_COMMIT,
         ".github/workflows/ctx-check.yml": _template("ctx-check.yml"),
         ".github/workflows/ctx-deploy.yml": _template("ctx-deploy.yml"),
