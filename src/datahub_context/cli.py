@@ -364,8 +364,9 @@ def init(
     as_json: bool,
 ) -> None:
     """Create a context repo: the layout, ctx.yaml, CODEOWNERS, AGENTS.md, CLAUDE.md, a pre-commit config and
-    four GitHub workflows: ctx-check (ctx check on every PR), ctx-test (the static tests, then the evals a PR
-    affects, on every PR), ctx-deploy (on every merge to main: a dry run until ctx.yaml sets `deploy: merge`,
+    the GitHub workflows: ctx-check (ctx check on every PR), ctx-test (the static tests, then the evals a PR
+    affects, on every PR), ctx-test-labels (starts ctx-test again when ctx:skip-evals or ctx:all-evals is added to
+    or removed from a PR), ctx-deploy (on every merge to main: a dry run until ctx.yaml sets `deploy: merge`,
     then it publishes the pages to DataHub) and ctx-drift (hourly: opens an issue when DataHub differs from the
     repo, and another when a newer ctx would update the repo's tooling).
 
@@ -638,10 +639,13 @@ def init(
         tops = sorted(
             {rel.split("/", 1)[0] + ("/" if "/" in rel else "") for rel in files}
         )
+        workflows = sorted(
+            Path(rel).stem for rel in files if rel.startswith(".github/workflows/")
+        )
         say(
             "  "
             + "  ".join(t for t in tops if not t.startswith("."))
-            + "  + workflows: ctx-check, ctx-test, ctx-deploy, ctx-drift"
+            + (f"  + workflows: {', '.join(workflows)}" if workflows else "")
         )
     steps = env["steps"]
     if secrets_only:

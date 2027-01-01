@@ -761,6 +761,42 @@ def test_cli_table_platform(tmp_path: Path, monkeypatch):
     assert "sync.table_dataset_urn" in r.output
 
 
+@pytest.mark.parametrize("layout", [[], ["--embedded"]])
+def test_init_names_every_workflow_it_writes(tmp_path, layout):
+    """The help and the summary init prints both list the workflows; a new one has to be in each."""
+    r = CliRunner().invoke(main, ["init", str(tmp_path), "--domain", "growth", *layout])
+    assert r.exit_code == 0, r.output
+    written = sorted(p.stem for p in (tmp_path / ".github/workflows").iterdir())
+    assert "ctx-test-labels" in written
+    summary = re.search(r"\+ workflows: (.*)", r.output)
+    assert summary and summary[1].split(", ") == written
+    described = " ".join(
+        main.commands["init"].help.split()
+    )  # as written, not wrapped to a terminal's width
+    described = described.split("GitHub workflows:", 1)[1].split("Optionally", 1)[0]
+    assert sorted(re.findall(r"(ctx-[a-z-]+) \(", described)) == written
+
+
+def test_init_names_no_workflow_when_the_team_deleted_them(tmp_path):
+    args = ["init", str(tmp_path), "--domain", "growth"]
+    assert CliRunner().invoke(main, args).exit_code == 0
+    git = [
+        "git",
+        "-C",
+        str(tmp_path),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+    ]
+    subprocess.run([*git, "rm", "-rq", ".github/workflows"], check=True)
+    subprocess.run([*git, "commit", "-qm", "no workflows"], check=True)
+    r = CliRunner().invoke(main, args)
+    assert r.exit_code == 0, r.output
+    assert not (tmp_path / ".github/workflows").exists()
+    assert "AGENTS.md" in r.output and "+ workflows" not in r.output
+
+
 PLAN_LIMIT_403 = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
 REPO = "example-org/analytics"
 GMS = "https://datahub.example.com/gms"

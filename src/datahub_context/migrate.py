@@ -14,8 +14,9 @@ Edits are textual, line by line inside each frontmatter block, so a migrated fil
   `domain:` gets it, so the page keeps its domain when it moves (its kind and domain now come from frontmatter);
 - every index.md is regenerated as an OKF listing;
 - CLAUDE.md (importing AGENTS.md) is written when absent, and the shipped skills are refreshed;
-- AGENTS.md and the two workflows are replaced with the current ones, and the copied eval workflow
-  (.github/ctx-gate/) is removed: CI runs `ctx test` now;
+- AGENTS.md is replaced with the current one. A repo with ctx-check, ctx-test or the older eval-gate gets the
+  current ctx-check, ctx-test and ctx-test-labels; one with ctx-deploy gets the current ctx-deploy, and ctx-drift
+  unless ctx.yaml turns it off. The copied eval workflow (.github/ctx-gate/) is removed: CI runs `ctx test` now;
 - ctx.yaml: `lifecycle.certification.from_verified` (and a domain's) becomes `requires`: true is
   `[human_verified]`, false is `[]`; a block that sets both keeps `requires`;
 - a repo with evals imported from DataHub (`provenance.datahub`) whose datahub target does not set `evals` gets

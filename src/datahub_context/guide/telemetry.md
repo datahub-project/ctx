@@ -13,9 +13,10 @@ Turn it off with any of:
 - `DATAHUB_TELEMETRY_ENABLED=false`, or `datahub telemetry disable` (the datahub CLI's own switch)
 - `DO_NOT_TRACK=1`
 
-In the workflows `ctx init` writes (ctx check, test, deploy and drift; each sets `CTX_WORKFLOW`), only the variables
-above turn it off. The datahub CLI's config file is not read there: in CI the datahub package writes "off" to it by
-itself, which is its own default for CI, not a choice someone made. In any other CI, that file is read as usual.
+In the workflows `ctx init` writes that run ctx (ctx check, test, deploy and drift; each sets `CTX_WORKFLOW`), only
+the variables above turn it off. The datahub CLI's config file is not read there: in CI the datahub package writes
+"off" to it by itself, which is its own default for CI, not a choice someone made. In any other CI, that file is read
+as usual.
 
 What is sent, one event per command, plus `ctx_install` (first run on a machine, outside CI), `ctx_repo_init`,
 `ctx_eval_run`, `ctx_deploy` and `ctx_error`:
