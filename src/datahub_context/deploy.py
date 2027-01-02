@@ -65,6 +65,7 @@ from datahub_context.tables import config_errors as table_config_errors
 SKIP_NAMES = {"AGENTS.md", "CLAUDE.md", "README.md", "index.md", "log.md"}
 SKIP_DIRS = (".github/", ".ctx/", ".claude/", "schemas/")
 SOURCE_CLASS = "datahub_context.deploy:LocalGitHubDocumentsSource"
+STATE_CLASS = "datahub_context.deploy_state:DeployState"
 FM_PREFIX = "fm."
 MAX_PROPERTY_CHARS = 4000
 # The title and text ctx published, hashed; DataHub's copy differing from it means someone edited the page there.
@@ -3443,7 +3444,11 @@ def recipe(
         # before its index.md carries okf_version.
         "enable_okf": target.get("okf") is not False,
         "okf_bundle_roots": [prefix.strip("/")],
-        "stateful_ingestion": {"enabled": True, "remove_stale_metadata": True},
+        "stateful_ingestion": {
+            "enabled": True,
+            "remove_stale_metadata": True,
+            "state_provider": {"type": STATE_CLASS, "config": {}},
+        },
     }
     envs = contract_envs.mapping(target)
     if envs is not None:

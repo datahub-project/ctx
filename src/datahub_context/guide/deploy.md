@@ -47,6 +47,17 @@ out, as DataHub relates no document to itself; the run names those files in one 
 before anything runs (`ctx check` has it as REF004 once selected). Any related asset, related document, glossary
 term, owner or domain DataHub still refuses is left out of its page, which still publishes, and listed with the
 file and its kind (`links_not_written`).
+A page removed from the repo is removed from DataHub (soft-deleted) by the next deploy. If DataHub refuses the
+removal, the deploy fails and lists the page (`not_removed` in `--json`), and every later deploy tries again until
+DataHub accepts it or someone deletes the page there: grant what the error names, then deploy again. A deploy
+started right after another may wait, about 2 minutes at most, for DataHub to show what the last one published. An
+earlier deploy this one could not compare with is a warning (`deploys_not_compared`, each with its `why`), since a
+page it added that the repo has removed since may still be in DataHub. `not_shown`: nothing to do, the next deploy
+looks again. `not_recorded` (it was cancelled or failed, or is still running) and `gave_up`: run the `git diff` command
+in the `message`, search DataHub for each page it lists, and delete it there unless `ctx deploy --dry-run --json` has
+its URN under `documents`: a page that only moved keeps its document, and DataHub may still show its old file. If that
+deploy is still running, look once it has ended. Later deploys name it again, 30 at most, whether or not the pages are
+gone by then.
 `ctx doctor` checks, with the same token and nothing written, that it can do everything the deploy will do for
 this repo: create documents, edit each page's document, unpublish the superseded copies, and what each deploy hook
 needs (on DataHub Cloud, for the evals: Manage Evals, and Edit Owners on evals whenever the deploy would add

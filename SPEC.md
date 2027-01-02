@@ -1534,7 +1534,22 @@ value is invalid (DPL002); doctor still checks every privilege, since merges nee
   by default, with a warning, and then removes nothing; ctx raises it, here and in the recipe `ctx cutover plan`
   writes.
 - Pages removed from the repo are removed from DataHub by the connector's stateful cleanup (pipeline
-  `ctx-deploy-<owner>-<repo>`).
+  `ctx-deploy-<owner>-<repo>`): each deploy ends by recording what it published, and the next one soft-deletes what
+  that lists and the repo no longer has. Each deploy also notes its run in DataHub before it writes anything, so the
+  next one compares with every deploy since, and says so when it cannot (`deploys_not_compared` in `--json`: each
+  `run`, `started`, `commit`, `why` and `message`; also in `warning`; never a failure):
+  - DataHub shows what a deploy recorded only once it has indexed it, seconds to a minute later. A deploy started
+    before then waits for it, about 2 minutes at most. If DataHub still does not show it (`not_shown`), the deploy
+    goes on, and each later one looks again without waiting. After 30 deploys ctx stops looking (`gave_up`).
+  - A deploy with no such record (`not_recorded`: it was cancelled, DataHub refused its note, or it is still running)
+    is named by every later deploy of another commit, until one finds the record or ctx stops looking. Two deploys
+    that overlap are both compared with by the next.
+  - A page that such a deploy added and the repo has removed since may still be in DataHub: the message gives the
+    `git diff` command that lists the files its commit has and this deploy's does not, to search DataHub for. Only
+    ctx later than 0.1.1 notes its runs.
+  - A removal DataHub refuses fails the deploy, as any refused write does, and is listed (`not_removed` in `--json`:
+    each `urn`, with its `path` where DataHub gives one). Every later deploy tries it again until DataHub accepts it
+    or someone deletes the page in DataHub.
 - Glossary terms and tags are named, never written: a page, metric or contract that names one does not create it, and
   the stateful cleanup never removes one. Earlier deploys recorded each one they created this way as their own, so the
   cleanup would have soft-deleted it once nothing named it, one someone else defined and uses elsewhere included. The
