@@ -1,5 +1,5 @@
 <p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/d8f9a3a5e1b35ab66c82135568d717a58f05dba1/docs/images/banner.png" alt="ctx, by DataHub. Teach your AI agents what only your team knows." />
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/banner.png" alt="ctx, by DataHub. Teach your AI agents what only your team knows." />
 </p>
 
 <h1 align="center">Context as Code (<code>ctx</code>)</h1>
@@ -30,7 +30,7 @@ unreviewed and untested.
 **ctx puts it in git, where it can be reviewed and tested.**
 
 <p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/8d0a499d5557c27eff578b5ee47f46b13c1dcf90/docs/images/before-after.png" alt="The same question asked twice. Without ctx, the agent guesses the columns and counts test accounts. With ctx, it follows the team's guide, using churned_at and ignoring test accounts." />
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/before-after.png" alt="The same question asked twice. Without ctx, the agent guesses the columns and counts test accounts. With ctx, it follows the team's guide, using churned_at and ignoring test accounts." />
 </p>
 
 <p align="center"><i>An example: the same question, before and after the team writes down how it counts churn.</i></p>
@@ -48,7 +48,7 @@ unreviewed and untested.
 - **Ready for coding agents:** every repo comes with [skills and instructions](#use-it-with-your-coding-agent) for them.
 
 <p align="center">
-  <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><img width="800" src="https://raw.githubusercontent.com/datahub-project/ctx/ced6ee1a0b99ed0f3ac0508cdde68c5f7ad5fd67/docs/images/watch-launch.png" alt="See how ctx works: watch the launch at the DataHub Town Hall on YouTube" /></a>
+  <a href="https://youtu.be/KY5n2zPDJ8w?t=309"><img width="800" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/watch-launch.png" alt="See how ctx works: watch the launch at the DataHub Town Hall on YouTube" /></a>
 </p>
 
 <p align="center"><i>From the launch in December 2026: the problem, a walkthrough, and what it's like for a team using it.</i></p>
@@ -127,7 +127,7 @@ ctx status              # where things stand, and what to run next
 ## Publish to DataHub
 
 <p align="center">
-  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/8d0a499d5557c27eff578b5ee47f46b13c1dcf90/docs/images/how-ctx-works.png" alt="In your git repo, a change is written, checked, tested and reviewed. On merge it is published to DataHub as a Context Document, where your agents find it over MCP." />
+  <img width="100%" src="https://raw.githubusercontent.com/datahub-project/ctx/main/docs/images/how-ctx-works.png" alt="In your git repo, a change is written, checked, tested and reviewed. On merge it is published to DataHub as a Context Document, where your agents find it over MCP." />
 </p>
 
 **1. Install the `deploy` extra**
@@ -148,15 +148,19 @@ ctx deploy --dry-run                              # what would be published
 ctx deploy                                        # publish it
 ```
 
+If the repo isn't on GitHub yet, ctx names the documents `local/<folder>`. Once it is, ctx publishes them again under the
+GitHub name, so delete the `local/<folder>` copies from DataHub.
+
 **4. Publish on every merge**
+
+CI needs a DataHub that GitHub's runners can reach, so not `localhost`. Use a service account's token, because CI
+publishes as that user.
 
 Push the repo to GitHub, then store the secrets and protect `main`, so it needs passing checks and a code-owner review:
 
 ```bash
 ctx init . --github acme/context --set-secrets --protect
 ```
-
-Use a service account's token, because CI publishes as that user.
 
 The workflows `ctx init` wrote now run these steps for you. Merges only preview what they would publish. When the preview
 looks right, set `deploy: merge` in `ctx.yaml` to publish for real.
@@ -172,8 +176,9 @@ looks right, set `deploy: merge` in `ctx.yaml` to publish for real.
 DataHub's own GitHub documents source. Agents connected [over MCP](https://docs.datahub.com/docs/features/feature-guides/mcp) can
 read it. Each document carries:
 
-- its owners, from `CODEOWNERS`
-- its tags, glossary terms and domain
+- its owners, once `CODEOWNERS` names your real teams
+- its tags and glossary terms
+- its domain, once `ctx reconcile --write` has linked it and you've committed the result
 - links to the tables it covers, once `ctx.yaml` names their platform
 
 **Already have context?** `ctx import` brings in pages from DataHub or a folder of markdown, and `ctx reconcile` finds
