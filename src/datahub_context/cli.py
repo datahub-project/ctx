@@ -13,6 +13,7 @@ import select
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +41,7 @@ from datahub_context import integrations as gh
 from datahub_context import lifecycle as lc
 from datahub_context import snapshot as sn
 from datahub_context import write_back as wb
+from datahub_context.identity import PROP_FILE_PATH
 from datahub_context.pages import TYPE_KIND, Repo
 from datahub_context.scaffold import (
     CTX_KEYS,
@@ -4887,21 +4889,30 @@ class _PageWrites:
                 failure_exception: Exception,
                 failure_metadata: dict,
             ) -> None:
-                record = getattr(record_envelope, "record", None)
-                urn = getattr(record, "entityUrn", None) or getattr(
-                    getattr(record, "proposedSnapshot", None), "urn", None
-                )
-                tracker.failed_urns.add(str(urn))
-                tracker.errors.append(f"{urn}: {failure_exception}"[:500])
+                tracker.refused(record_envelope, failure_exception)
                 self.inner.on_failure(
                     record_envelope, failure_exception, failure_metadata
                 )
 
         def tracked(record_envelope: Any, write_callback: Any) -> Any:
             tracker.seen = True
-            return write(record_envelope, _Callback(write_callback))
+            callback = _Callback(write_callback)
+            try:
+                return write(record_envelope, callback)
+            except Exception as e:
+                # The sink gave up on it without calling back: refused all the same. The pipeline reports it.
+                tracker.refused(record_envelope, e)
+                raise
 
         sink.write_record_async = tracked
+
+    def refused(self, record_envelope: Any, why: Exception) -> None:
+        record = getattr(record_envelope, "record", None)
+        urn = getattr(record, "entityUrn", None) or getattr(
+            getattr(record, "proposedSnapshot", None), "urn", None
+        )
+        self.failed_urns.add(str(urn))
+        self.errors.append(f"{urn}: {why}"[:500])
 
     def failed(self, graph: dict[str, Any], run_failed: bool) -> set[str]:
         """The page documents not to certify: those refused, or all of them when the run failed untracked."""
@@ -7001,6 +7012,40 @@ def _workflow_data(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+NOT_REMOVED = (
+    "{n} removed from the repo, but DataHub refused the removal, so still there. The next ctx deploy tries again, "
+    "until DataHub accepts it or someone deletes it there"
+)
+
+
+_NAMING_SECONDS = (
+    30.0  # how long a deploy asks DataHub for the files of what it refused to remove
+)
+
+
+def _not_removed(remembered: Any) -> list[dict[str, str]]:
+    """What DataHub refused to remove, each with its file where DataHub says which it was: the repo has it no more."""
+    from datahub.metadata.schema_classes import DocumentInfoClass
+
+    out: list[dict[str, str]] = []
+    named = True
+    deadline = time.monotonic() + _NAMING_SECONDS
+    for urn in remembered.retry if remembered else []:
+        entry = {"urn": urn}
+        named = named and time.monotonic() < deadline
+        if named and urn.startswith("urn:li:document:"):
+            try:
+                info = remembered.graph.get_aspect(urn, DocumentInfoClass)
+            except Exception:  # noqa: BLE001 - only a name: the URN is listed, and a DataHub that is down is not asked again
+                named = False
+            else:
+                props = (info.customProperties if info else None) or {}
+                if props.get(PROP_FILE_PATH):
+                    entry["path"] = props[PROP_FILE_PATH]
+        out.append(entry)
+    return out
+
+
 def _deploy_failed(line: str, why: str | None = None) -> None:
     """Why a deploy failed: `✗ <line>` (and `why` under it) on stderr and, in GitHub Actions, the same as an error
     annotation, so the run's page says why instead of only "Process completed with exit code 3"."""
@@ -7133,6 +7178,8 @@ def _deploy(
         raise SystemExit(output.EXIT_USAGE)
     try:
         from datahub.ingestion.run.pipeline import Pipeline
+
+        from datahub_context import deploy_state
     except ImportError:
         click.echo(
             "error: ctx deploy runs DataHub's ingestion: pip install 'datahub-context[deploy]'",
@@ -7440,6 +7487,9 @@ def _deploy(
     pipeline = Pipeline.create(rec, report_to=None)
     writes = _PageWrites()
     writes.install(pipeline.sink)
+    remembered = deploy_state.attach(
+        pipeline.source, sha, writes.failed_urns, lambda m: click.echo(m, err=True)
+    )
     # The pipeline prints its progress report on stdout once a minute: with --json, stdout holds the envelope only.
     with (
         contextlib.redirect_stdout(sys.stderr) if as_json else contextlib.nullcontext()
@@ -7448,6 +7498,10 @@ def _deploy(
     report = pipeline.source.get_report()
     sink_report = pipeline.sink.get_report()
     drift: dp.Drift = pipeline.source.drift  # type: ignore[attr-defined]
+    not_removed = _not_removed(remembered)
+    missed = remembered.missed if remembered else []
+    # Said as the deploy started or ended; here for --json, the job summary and GitHub's annotations.
+    state_warnings = list(remembered.warned) if remembered else []
     # The pipeline writes pages only; certifications follow, one write each, so a refused one is its page's
     # warning (lifecycle.certification_skipped) and never fails the deploy or a page in its batch.
     # The sink's report misses writes it made synchronously; the per-record callback sees them all.
@@ -7862,6 +7916,20 @@ def _deploy(
                 tables_not_linked=no_template or None,
                 links_skipped=self_links or None,
                 links_not_written=links_not_written or None,
+                # Removed from the repo and still in DataHub, which refused the removal: the next deploy tries again.
+                not_removed=not_removed or None,
+                # Earlier deploys this one could not compare with, so it removed nothing of theirs (and `why`).
+                deploys_not_compared=[
+                    {
+                        "run": m.run.id,
+                        "started": m.run.started,
+                        "commit": m.run.commit,
+                        "why": m.why,
+                        "message": m.message,
+                    }
+                    for m in missed
+                ]
+                or None,
                 tables_not_in_datahub=missing_tables or None,
                 owners_not_linked=[o.as_json() for o in owners_not_linked] or None,
                 # Pages and evals that publish with no owners: no CODEOWNERS entry of theirs names anyone in DataHub.
@@ -7897,6 +7965,8 @@ def _deploy(
                     ]
                     + hook_warnings
                     + access_warnings
+                    + ([NOT_REMOVED.format(n=len(not_removed))] if not_removed else [])
+                    + state_warnings
                     + ([] if check_only else link_notes)
                 )
                 or None,
@@ -8095,6 +8165,15 @@ def _deploy(
             )
             for path, why in links_not_written.items():
                 click.echo(f"    {path}: {'; '.join(why)}", err=True)
+        if not_removed:
+            click.echo(f"  ! {NOT_REMOVED.format(n=len(not_removed))}:", err=True)
+            for gone in not_removed[:_LISTED]:
+                click.echo(f"    {gone.get('path') or gone['urn']}", err=True)
+            if len(not_removed) > _LISTED:
+                click.echo(
+                    f"    and {len(not_removed) - _LISTED} more (--json lists all)",
+                    err=True,
+                )
         if owner_warnings:
             # On stdout with the pages list, after it, so CI's log never interleaves the two.
             if no_owner_line:
@@ -8216,7 +8295,7 @@ def _deploy(
             sha,
             graph,
             dict(life.held),
-            warnings=access_warnings + hook_warnings + link_notes,
+            warnings=access_warnings + hook_warnings + link_notes + state_warnings,
             owners_not_linked=owner_warnings,
             owner_entries=len({o.owner for o in owners_not_linked}),
             no_owners=no_owner_line,
@@ -8260,6 +8339,14 @@ def _deploy(
                     f"::warning title=ctx deploy::{note}: {', '.join(paths[:20])}",
                     err=True,
                 )
+        for w in state_warnings:
+            click.echo(f"::warning title=ctx deploy::{_workflow_data(w)}", err=True)
+        if not_removed:
+            still = ", ".join(g.get("path") or g["urn"] for g in not_removed[:_LISTED])
+            if len(not_removed) > _LISTED:
+                still += f" and {len(not_removed) - _LISTED} more (--json lists all)"
+            line = f"{NOT_REMOVED.format(n=len(not_removed))}: {still}"
+            click.echo(f"::warning title=ctx deploy::{_workflow_data(line)}", err=True)
         if life.self_stamp_note:
             click.echo(f"::warning title=ctx deploy::{life.self_stamp_note}", err=True)
         # The hourly --check is about drift: what a hook warns of is the deploy's to annotate.
